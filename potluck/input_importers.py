@@ -1,9 +1,12 @@
+import os
 from importlib import import_module
 from pathlib import Path
 from types import ModuleType
 from typing import NamedTuple
 
 from potluck.input_structs import UserForwardModelInputs, UserVerticalModelInputs
+
+storage_dir = os.environ.get("POTLUCK_DATA_DIR", "/default/local/path")
 
 
 def import_model_id(model_directory_label: str, parent_directory: str = "user"):

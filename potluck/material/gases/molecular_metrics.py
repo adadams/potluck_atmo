@@ -23,6 +23,7 @@ NONMETAL_MOLECULAR_WEIGHTS: Final[dict[str, float]] = {
 METAL_MOLECULAR_WEIGHTS: Final[dict[str, float]] = {
     "h2o": 18.02,
     "ch4": 16.04,
+    "c2h6": 30.07,
     "co": 28.01,
     "12co": 28.01,
     "13co": 29.00,
@@ -40,6 +41,9 @@ METAL_MOLECULAR_WEIGHTS: Final[dict[str, float]] = {
     "hcn": 27.03,
     "n2": 28.01,
     "ph3": 34.00,
+    "si": 28.085,
+    "fe": 55.845,
+    "mg": 24.305,
 }
 
 CONDENSATE_MOLECULAR_WEIGHTS: Final[dict[str, float]] = {
@@ -65,6 +69,7 @@ HYDROGEN_ATOMS_PER_MOLECULE: Final[dict[str, int]] = {
     "h2o": 2,
     "h2s": 2,
     "ch4": 4,
+    "c2h6": 6,
     "nh3": 3,
     "crh": 1,
     "feh": 1,
@@ -76,6 +81,7 @@ HELIUM_ATOMS_PER_MOLECULE: Final[dict[str, int]] = {"he": 1, "h2he": 1, "h2heh-"
 
 CARBON_ATOMS_PER_MOLECULE: Final[dict[str, int]] = {
     "ch4": 1,
+    "c2h6": 2,
     "co": 1,
     "12co": 1,
     "13co": 1,
@@ -106,11 +112,15 @@ SODIUM_ATOMS_PER_MOLECULE: Final[dict[str, int]] = {
 }
 
 
-MAGNESIUM_ATOMS_PER_MOLECULE: Final[dict[str, int]] = {"mgsio3": 1, "mg2sio4": 2}
+MAGNESIUM_ATOMS_PER_MOLECULE: Final[dict[str, int]] = {
+    "mgsio3": 1,
+    "mg2sio4": 2,
+    "mg": 1,
+}
 
 ALUMINUM_ATOMS_PER_MOLECULE: Final[dict[str, int]] = {"al2o3": 2}
 
-SILICON_ATOMS_PER_MOLECULE: Final[dict[str, int]] = {"mgsio3": 1, "mg2sio4": 1}
+SILICON_ATOMS_PER_MOLECULE: Final[dict[str, int]] = {"mgsio3": 1, "mg2sio4": 1, "si": 1}
 
 PHOSPHORUS_ATOMS_PER_MOLECULE: Final[dict[str, int]] = {"ph3": 1}
 

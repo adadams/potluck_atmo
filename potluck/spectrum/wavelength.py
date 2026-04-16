@@ -108,7 +108,8 @@ def convert_spectral_coordinate_by_level_to_by_layer(
     spectral_coordinate: xr.DataArray,
 ) -> xr.DataArray:
     mid_spectral_bin_values: np.ndarray = (
-        spectral_coordinate.to_numpy()[1:] + spectral_coordinate.to_numpy()[:-1]
+        spectral_coordinate.data[1:] + spectral_coordinate.data[:-1]
+        # spectral_coordinate.to_numpy()[1:] + spectral_coordinate.to_numpy()[:-1]
     ) / 2
 
     return xr.DataArray(
@@ -126,8 +127,16 @@ def calculate_spectral_quantity_at_wavelength_bin_midpoints(
         spectral_quantity.wavelength
     )
 
-    midbin_fluxes: xr.DataArray = spectral_quantity.interp(
-        wavelength=midbin_wavelengths
+    midbin_fluxes_as_array: np.ndarray = (
+        spectral_quantity.data[1:] + spectral_quantity.data[:-1]
+    ) / 2
+
+    midbin_fluxes: xr.DataArray = xr.DataArray(
+        data=midbin_fluxes_as_array,
+        dims=("wavelength",),
+        coords={"wavelength": midbin_wavelengths},
+        name=spectral_quantity.name,
+        attrs=spectral_quantity.attrs,
     )
 
     return midbin_fluxes
@@ -145,7 +154,7 @@ def calculate_spectrally_integrated_flux(
         .assign_coords(wavelength=midbin_fluxes.wavelength)
         .rename("delta_wavelength")
         .assign_attrs(units=flux_wavelength_units)
-    )
+    ).fillna(0.0)
 
     spectrally_integrated_flux: xr.DataArray = midbin_fluxes * delta_wavelengths
 

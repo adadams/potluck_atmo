@@ -45,7 +45,7 @@ def inflate_errors_by_flux_scaling(
             "log10_constant_error_inflation_term"
         ]
 
-        inflated_flux_errors: xr.DataArray = xr.where(
+        data_errors: xr.DataArray = xr.where(
             data.instrument == instrument,
             inflate_errors_by_flux_scaling_by_instrument(
                 data,
@@ -56,4 +56,4 @@ def inflate_errors_by_flux_scaling(
             data_errors,
         )
 
-    return inflated_flux_errors
+    return data_errors

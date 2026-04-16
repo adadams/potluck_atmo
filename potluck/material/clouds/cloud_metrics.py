@@ -8,8 +8,6 @@ import numpy as np
 import xarray as xr
 from jax import numpy as jnp
 
-from potluck.xarray_functional_wrappers import Dimensionalize, set_result_name_and_units
-
 sys.path.append(str(Path(__file__).parent.parent.parent.parent))
 
 from potluck.basic_types import (
@@ -23,6 +21,7 @@ from potluck.material.mixing_ratios import (
     calculate_uniform_mixing_ratios_in_slab_multi_layer,
     calculate_uniform_mixing_ratios_in_slab_single_layer,
 )
+from potluck.xarray_functional_wrappers import Dimensionalize, set_result_name_and_units
 
 jax.config.update("jax_enable_x64", True)
 
@@ -396,11 +395,10 @@ if __name__ == "__main__":
     )
 
     clouds_directory: Path = current_directory / "reference_data"
-    crystalline_Na2S_filepath: Path = (
-        clouds_directory / "crystalline_sodium_sulfide_for_potluck.nc"
-    )
+    crystalline_Na2S_filepath: Path = clouds_directory / "cloud_reference_data.nc"
 
-    cloud_dataset: xr.Dataset = xr.open_dataset(crystalline_Na2S_filepath)
+    cloud_datatree: xr.DataTree = xr.open_datatree(crystalline_Na2S_filepath)
+    cloud_dataset: xr.Dataset = cloud_datatree["crystalline_Na2S_Mie"].to_dataset()
 
     test_forward_model_gas_number_densities: xr.DataArray = (
         test_forward_model_datatree["atmospheric_structure_by_layer"][
@@ -487,10 +485,9 @@ if __name__ == "__main__":
             cloud_absorption_opacities,
         ) = compute_cloud_log_normal_particle_distribution_opacities(
             cloud_particle_number_densities=test_cloud_number_density.to_numpy(),
-            cloud_particles_densities=cloud_dataset.cloud_material_density.item(),
             cloud_particles_mean_radii=1e-5,  # [cm]
             log_cloud_particles_distribution_std=0.5 + 0.01 * i,
-            cloud_particles_radii_bin_widths=cloud_dataset.cloud_particles_radii_bin_widths.to_numpy(),
+            cloud_particles_radii_bin_widths=cloud_dataset.particle_radius_bin_widths.to_numpy(),
             cloud_particles_radii=cloud_dataset.particle_radius.to_numpy(),
             clouds_absorption_opacities=cloud_dataset.cloud_absorption_opacities.to_numpy(),
             clouds_scattering_opacities=cloud_dataset.cloud_scattering_opacities.to_numpy(),

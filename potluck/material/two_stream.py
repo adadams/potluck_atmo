@@ -148,18 +148,18 @@ def compile_gas_two_stream_inputs(
 
 def compile_composite_two_stream_parameters_with_gas_only(
     wavelengths_in_cm: xr.DataArray,  # (wavelength,)
-    crosssections: xr.DataArray,  # (species, wavelength, pressure)
-    number_density: xr.DataArray,  # (species, pressure)
+    gas_crosssections: xr.DataArray,  # (species, wavelength, pressure)
+    gas_number_density: xr.DataArray,  # (species, pressure)
     path_lengths: xr.DataArray,  # (pressure,)
 ) -> TwoStreamParameters:
-    two_stream_inputs: xr.Dataset = compile_gas_two_stream_inputs(
-        wavelengths_in_cm, crosssections, number_density
+    gas_two_stream_inputs: xr.Dataset = compile_gas_two_stream_inputs(
+        wavelengths_in_cm, gas_crosssections, gas_number_density
     )
 
     return compile_two_stream_parameters(
-        forward_scattering_coefficients=two_stream_inputs.forward_scattering_coefficients,
-        backward_scattering_coefficients=two_stream_inputs.backward_scattering_coefficients,
-        absorption_coefficients=two_stream_inputs.absorption_coefficients,
+        forward_scattering_coefficients=gas_two_stream_inputs.forward_scattering_coefficients,
+        backward_scattering_coefficients=gas_two_stream_inputs.backward_scattering_coefficients,
+        absorption_coefficients=gas_two_stream_inputs.absorption_coefficients,
         path_lengths=path_lengths,
     )
 
@@ -229,7 +229,83 @@ def compile_composite_two_stream_parameters_with_gas_and_power_law_clouds(
     )
 
 
-def compile_composite_two_stream_parameters_with_gas_and_clouds(
+def compile_composite_two_stream_parameters_with_gas_power_law_and_grey_clouds(
+    wavelengths_in_cm: xr.DataArray,  # (wavelength,)
+    gas_crosssections: xr.DataArray,  # (species, wavelength, pressure)
+    gas_number_density: xr.DataArray,  # (species, pressure))
+    path_lengths: xr.DataArray,  # (pressure,)
+    power_law_cloud_profiles: xr.Dataset,  # each array is a cloud profile, with (pressure,)
+) -> TwoStreamParameters:
+    gas_two_stream_inputs: xr.Dataset = compile_gas_two_stream_inputs(
+        wavelengths_in_cm, gas_crosssections, gas_number_density
+    )
+
+    cloud_two_stream_parameters_by_slab: list[xr.Dataset] = [
+        xr.merge(
+            calculate_power_law_cloud_two_stream_parameters_at_reference_wavelength(
+                cloud_profile,
+                path_lengths,
+                cloud_profile.attrs["single_scattering_albedo"],
+            )
+        )
+        for cloud_profile in power_law_cloud_profiles.data_vars.values()
+    ]
+
+    cumulative_cloud_two_stream_inputs_by_slab: xr.Dataset = [
+        xr.merge(
+            calculate_power_law_cloud_two_stream_parameters_across_wavelengths(
+                cloud_two_stream_parameters.cloud_forward_scattering_coefficients,
+                cloud_two_stream_parameters.cloud_backward_scattering_coefficients,
+                cloud_two_stream_parameters.cloud_absorption_coefficients,
+                cloud_profile.attrs["power_law_exponent"],
+                wavelengths_in_cm,
+                cloud_profile.attrs["reference_wavelength_in_microns"],
+            )
+        )
+        for cloud_profile, cloud_two_stream_parameters in zip(
+            power_law_cloud_profiles.data_vars.values(),
+            cloud_two_stream_parameters_by_slab,
+        )
+    ]
+
+    grey_cloud_two_stream_inputs: list[xr.Dataset] = []
+    power_law_cloud_two_stream_inputs: list[xr.Dataset] = []
+
+    for cloud_profile, cloud_two_stream_inputs in zip(
+        power_law_cloud_profiles.data_vars.values(),
+        cumulative_cloud_two_stream_inputs_by_slab,
+    ):
+        if cloud_profile.attrs["power_law_exponent"] == 0:
+            grey_cloud_two_stream_inputs.append(cloud_two_stream_inputs)
+        else:
+            power_law_cloud_two_stream_inputs.append(cloud_two_stream_inputs)
+
+    gas_and_grey_cloud_two_stream_inputs: xr.Dataset = xr.concat(
+        [gas_two_stream_inputs] + grey_cloud_two_stream_inputs, dim="material"
+    ).sum("material")
+
+    cumulative_two_stream_inputs: xr.Dataset = xr.concat(
+        [gas_and_grey_cloud_two_stream_inputs] + power_law_cloud_two_stream_inputs,
+        dim="material",
+    ).sum("material")
+
+    return (
+        compile_two_stream_parameters(
+            gas_and_grey_cloud_two_stream_inputs.forward_scattering_coefficients,
+            gas_and_grey_cloud_two_stream_inputs.backward_scattering_coefficients,
+            gas_and_grey_cloud_two_stream_inputs.absorption_coefficients,
+            path_lengths,
+        ),
+        compile_two_stream_parameters(
+            cumulative_two_stream_inputs.forward_scattering_coefficients,
+            cumulative_two_stream_inputs.backward_scattering_coefficients,
+            cumulative_two_stream_inputs.absorption_coefficients,
+            path_lengths,
+        ),
+    )
+
+
+def compile_composite_two_stream_parameters_with_gas_and_material_clouds(
     wavelengths_in_cm: xr.DataArray,  # (wavelength,)
     gas_crosssections: xr.DataArray,  # (species, wavelength, pressure)
     gas_number_density: xr.DataArray,  # (species, pressure)
@@ -242,6 +318,7 @@ def compile_composite_two_stream_parameters_with_gas_and_clouds(
     )
     # gas_two_stream_inputs.to_netcdf("gas_two_stream_inputs.nc")
 
+    # TODO: IMPORTANT, this does not appear to handle multiple material cloud layers!!!
     for cloud_species in cloud_crosssections.children:
         cloud_crosssections_for_species: xr.DataArray = cloud_crosssections[
             cloud_species
@@ -307,10 +384,17 @@ def compile_composite_two_stream_parameters_with_gas_and_clouds(
                 "absorption_coefficients": cloud_absorption_dataarray,
             }
         )
-        # cloud_two_stream_inputs.to_netcdf("cloud_two_stream_inputs.nc")
 
-    return compile_composite_two_stream_parameters(
-        [gas_two_stream_inputs, cloud_two_stream_inputs], path_lengths
+    return (
+        compile_two_stream_parameters(
+            gas_two_stream_inputs.forward_scattering_coefficients,
+            gas_two_stream_inputs.backward_scattering_coefficients,
+            gas_two_stream_inputs.absorption_coefficients,
+            path_lengths,
+        ),
+        compile_composite_two_stream_parameters(
+            [gas_two_stream_inputs, cloud_two_stream_inputs], path_lengths
+        ),
     )
 
 

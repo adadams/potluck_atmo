@@ -30,8 +30,7 @@ def blackbody_intensity_by_wavelength(
 
 
 def calculate_thermal_intensity_by_layer(
-    wavelength_grid_in_cm: xr.DataArray,
-    temperature_grid_in_K: xr.DataArray,
+    wavelength_grid_in_cm: xr.DataArray, temperature_grid_in_K: xr.DataArray
 ):
     thermal_intensity_by_level: xr.DataArray = blackbody_intensity_by_wavelength(
         wavelength_grid_in_cm, temperature_grid_in_K

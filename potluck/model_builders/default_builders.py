@@ -397,7 +397,7 @@ class PowerLawSlabCloudInputs(msgspec.Struct):
     power_law_exponent: float
     single_scattering_albedo: NormalizedValue
     maximum_optical_depth_at_reference_wavelength: NonnegativeValue
-    reference_wavelength_in_microns: NonnegativeValue = 1.00
+    reference_wavelength_in_microns: NonnegativeValue = 2.00
     areal_filling_fraction: NormalizedValue = 1.00
 
 
@@ -415,7 +415,7 @@ class PowerLawSlabCloudSamples(msgspec.Struct):
     power_law_exponent: float
     single_scattering_albedo: NormalizedValue
     maximum_optical_depth_at_reference_wavelength: NonnegativeValue
-    reference_wavelength_in_microns: NonnegativeValue = 1.00
+    reference_wavelength_in_microns: NonnegativeValue = 2.00
     areal_filling_fraction: NormalizedValue = 1.00
 
 
@@ -1279,7 +1279,6 @@ def build_default_observable_inputs(
     return observable_input_dataset
 
 
-# @cache
 def build_observable_inputs_by_spectral_groups(
     observable_inputs: DefaultObservableInputs,
     spectral_groups: xr.DataArray,

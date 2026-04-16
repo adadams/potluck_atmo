@@ -3,3 +3,13 @@ font.family: serif
 axes.labelsize: 19
 xtick.labelsize: 18
 ytick.labelsize: 18
+
+xtick.top: True
+xtick.bottom: True
+ytick.left: True
+ytick.right: True
+xtick.direction: in
+ytick.direction: in
+
+xtick.minor.visible: True
+ytick.minor.visible: True

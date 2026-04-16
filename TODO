@@ -26,7 +26,18 @@ Test RT scheme:
 
 Retrieval setup:
   ☐ I think it would be good to have a single input for convolution parameters. Maybe write a quick function that helps with down-sampling JWST NIRSpec spectra specifically?
-  ☐ We need to separate out directory information for reference data, since that is computer-specific. We may want to have that information in its own toml file.
+  ☐ We need to separate out directory information for reference data, since that is computer-specific. We may want to have that information in its own toml file. Related to #thisone (multiple points).
+  ☐ #thisone For example, in a current (2026-02-19) retrieval setup, I have to change the free parameters in the ModelFreeParameters TypedDict, then in the "replace_inputs_with_free_parameters". Then manually adding each free parameter's prior line-by-line for the Nautilus Prior object.
+  ☐ Should the keys for error inflation and flux calibration line up with the spectral_group and instrument coordinates on the spectral datasets?
+  ☐ I think it would be nice to load "default" priors from static (toml?) files. For example, so I don't have to remember what my scaled priors are for the JWST error inflation versus VLT. Or the fact that 9 out of 10 times, you just want open priors on most molecular abundances.
 
 Retrieval results:
-  ☐ Write a template script to reverse the conversion from sampler parameters to free parameters, so we have the retrieved actual parameters.
+  ✔ Write a template script to reverse the conversion from sampler parameters to free parameters, so we have the retrieved actual parameters. @done(26-02-19 14:07)
+  ☐ Restructure the xarray outputs from the retrieval (start with HD 106906 b's 1a2), perhaps as a datatree, so the free parameters are clearly distinct.
+  ☐ Standardize the flow for plotting and analyzing from retrieval results. Start by writing out the current file-to-file workflow for a single retrieval case.
+
+Cluster and desktop version control:
+  ☐ #thisone Need a way to separate file paths and cluster-run-specific info so that we can maintain good version control.
+
+Other:
+  ☐ In the current model input toml file, there is the reference wavelength filename, but then we also load the data dataset in the build_model script. Is there any use case where these should be separate?

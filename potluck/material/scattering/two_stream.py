@@ -4,9 +4,13 @@ import numpy as np
 
 from potluck.basic_types import PressureDimension, WavelengthDimension
 from potluck.material.types import TwoStreamScatteringParameters
-from potluck.xarray_functional_wrappers import Dimensionalize
+from potluck.xarray_functional_wrappers import Dimensionalize, set_result_name_and_units
 
 
+@set_result_name_and_units(
+    result_names=("scattering_asymmetry_parameter", "single_scattering_albedo"),
+    units=("dimensionless", "dimensionless"),
+)
 @Dimensionalize(
     argument_dimensions=(
         (WavelengthDimension, PressureDimension),
