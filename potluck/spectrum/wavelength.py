@@ -94,6 +94,12 @@ def get_wavelengths_from_wavelength_bins(wavelength_bin_starts, wavelength_bin_e
     return (wavelength_bin_starts + wavelength_bin_ends) / 2
 
 
+def calculate_resolution_by_wavelength_element(
+    wavelengths: xr.DataArray,
+) -> xr.DataArray:
+    return wavelengths.isel(wavelength=slice(0, -1)) / wavelengths.diff("wavelength")
+
+
 def calculate_mean_resolution(wavelengths: xr.DataArray):
     inbetween_wavelengths: xr.DataArray = (
         wavelengths.rolling(wavelength=2).mean().dropna("wavelength")
