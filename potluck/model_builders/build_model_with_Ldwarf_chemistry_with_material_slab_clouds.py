@@ -1,6 +1,6 @@
-import time
 from collections.abc import Iterable
 from pathlib import Path
+from time import time
 from typing import Any, Final, Optional, TypeAlias
 
 import msgspec
@@ -147,7 +147,7 @@ class EvenlyLogSpacedPressureProfileInputs(msgspec.Struct):
 def build_pressure_profile_from_log_pressures(
     pressure_profile_inputs: EvenlyLogSpacedPressureProfileInputs,
 ) -> PressureProfile:
-    log_pressures_by_level: np.ndarray = np.linspace(
+    log_pressures_by_level: jnp.ndarray = jnp.linspace(
         pressure_profile_inputs.shallowest_log10_pressure,
         pressure_profile_inputs.deepest_log10_pressure,
         pressure_profile_inputs.number_of_levels,
@@ -169,14 +169,14 @@ def build_pressure_profile_from_log_pressures(
 
     pressures_by_level_as_xarray: xr.DataArray = xr.DataArray(
         name="pressure",
-        data=jnp.array(pressures_by_level_in_cgs),
+        data=pressures_by_level_in_cgs,  # jnp.array(pressures_by_level_in_cgs),
         dims=("pressure",),
         attrs={"units": "barye"},
     )
 
     log_pressures_by_level_as_xarray: xr.DataArray = xr.DataArray(
         name="log10_pressure",
-        data=jnp.array(log_pressures_by_level_in_cgs),
+        data=log_pressures_by_level_in_cgs,  # jnp.array(log_pressures_by_level_in_cgs),
         dims=("pressure",),
         coords={"pressure": pressures_by_level_as_xarray},
         attrs={"units": "log10(barye)"},
@@ -327,7 +327,6 @@ def create_cloud_inputs_from_samples(
     maximum_log10_pressure: float,
     areal_filling_fraction: NormalizedValue = 1.0,
 ) -> SlabCloudInputs:
-    start_time: float = time.time()
     cloud_log10_thickness: PositiveValue = (
         convert_cloud_remaining_fraction_to_thickness(
             cloud_top_log10_pressure=cloud_top_log10_pressure,
@@ -335,14 +334,12 @@ def create_cloud_inputs_from_samples(
             maximum_log10_pressure=maximum_log10_pressure,
         )
     )
-    end_time: float = time.time()
-    print(f"create_cloud_inputs_from_samples: {end_time - start_time}")
 
     return SlabCloudInputs(
         uniform_log_mixing_ratio=uniform_log_mixing_ratio,
         cloud_top_log10_pressure=cloud_top_log10_pressure,
         cloud_log10_thickness=cloud_log10_thickness,
-        pressure_units="bar",
+        pressure_units="barye",
         mean_particle_radius=10**log10_mean_particle_radius,
         radius_units="cm",
         log10_particle_distribution_standard_deviation=log10_particle_distribution_standard_deviation,
@@ -360,7 +357,6 @@ def build_uniform_slab_cloud_chemistry(
         else multiple_slab_cloud_inputs
     )
 
-    start_time: float = time.time()
     cloud_mixing_ratios_by_layer: xr.Dataset = xr.Dataset(
         data_vars={
             cloud_species_name: xr.DataArray(
@@ -387,8 +383,6 @@ def build_uniform_slab_cloud_chemistry(
             )
         },
     )
-    end_time: float = time.time()
-    print(f"build_uniform_slab_cloud_chemistry: {end_time - start_time}")
 
     return cloud_mixing_ratios_by_layer
 
@@ -398,7 +392,6 @@ def renormalize_chemistry_profile_with_clouds(
     cloud_chemistry_profile: CloudChemistryProfile,
     total_number_densities_by_layer: xr.DataArray,
 ) -> GasChemistryProfile:
-    start_time: float = time.time()
     renormalization_factor: float = 1 - (
         cloud_chemistry_profile.to_dataarray(dim="species").sum(dim="species")
         / total_number_densities_by_layer
@@ -407,9 +400,6 @@ def renormalize_chemistry_profile_with_clouds(
     renormalized_gas_chemistry_profile: GasChemistryProfile = (
         gas_chemistry_profile / renormalization_factor
     )
-
-    end_time: float = time.time()
-    print(f"renormalize_chemistry_profile_with_clouds: {end_time - start_time}")
 
     return renormalized_gas_chemistry_profile
 
@@ -755,7 +745,6 @@ def build_forward_model_with_clouds(
         gas_crosssection_catalog, {"wavelength": "cm", "pressure": "barye"}
     )
 
-    start_time: float = time.time()
     gas_crosssection_catalog_interpolated_to_model: xr.Dataset = (
         curate_gas_crosssection_catalog(
             crosssection_catalog=gas_crosssection_catalog_with_wavelengths_in_cm,
@@ -765,7 +754,7 @@ def build_forward_model_with_clouds(
         )
     )
 
-    inner_start_time: float = time.time()
+    start_time: float = time()
     if "hminus_number_densities" in atmospheric_structure_by_layer:
         h_minus_opacity_factors: xr.Dataset = compute_h_minus_opacity_factors(
             atmospheric_structure_by_layer["hminus_number_densities"].to_dataset(),
@@ -786,15 +775,10 @@ def build_forward_model_with_clouds(
         gas_crosssection_catalog_interpolated_to_model[filler_species] += (
             h_minus_opacity_crosssections
         )
-        inner_end_time: float = time.time()
-        print(
-            f"Time to add hminus opacity crosssections: {inner_end_time - inner_start_time}"
-        )
+    end_time: float = time()
+    print(f"Adding h- opacity took {end_time - start_time} seconds")
 
-    end_time: float = time.time()
-    print(f"Time to interpolate gas crosssections: {end_time - start_time}")
-
-    start_time: float = time.time()
+    start_time: float = time()
     cloud_species_present_in_model: Iterable[str] = (
         atmospheric_structure_by_layer.cloud_number_densities.data_vars.keys()
     )
@@ -810,9 +794,8 @@ def build_forward_model_with_clouds(
             species_present_in_model=cloud_species_present_in_model,
         )
     )
-
-    end_time: float = time.time()
-    print(f"Time to interpolate cloud crosssections: {end_time - start_time}")
+    end_time: float = time()
+    print(f"Adding cloud opacity took {end_time - start_time} seconds")
 
     gas_crosssection_catalog_node: xr.DataTree = xr.DataTree(
         name="gas_crosssection_catalog",
@@ -852,7 +835,6 @@ def compile_crosssection_catalog_for_forward_model(
     filler_species: Optional[str] = "h2he",
     h2_filler_fraction: Optional[float] = 0.83,
 ) -> xr.DataTree:
-    start_time: float = time.time()
     crosssection_catalog_with_wavelengths_in_cm = convert_units(
         crosssection_catalog, {"wavelength": "cm", "pressure": "barye"}
     )
@@ -912,8 +894,6 @@ def compile_crosssection_catalog_for_forward_model(
         name="crosssection_catalog",
         dataset=crosssection_catalog_interpolated_to_model,
     )
-    end_time: float = time.time()
-    print(f"compile_crosssection_catalog_for_forward_model: {end_time - start_time}")
 
     return crosssection_catalog_node
 
@@ -942,6 +922,8 @@ def calculate_material_cloudy_emission_model_with_spectral_groups(
         )
     )
 
+    start_time: float = time()
+
     def resample_spectrum_per_group(
         spectral_group_wavelengths: xr.DataArray,
         model_wavelengths: xr.DataArray = emission_fluxes_cut_to_data.wavelength,
@@ -960,5 +942,7 @@ def calculate_material_cloudy_emission_model_with_spectral_groups(
         .rename("resampled_emission_flux")
         .assign_attrs(**emission_fluxes.attrs)
     )
+    end_time: float = time()
+    print(f"Resampling took {end_time - start_time} seconds")
 
     return emission_fluxes_sampled_to_data
