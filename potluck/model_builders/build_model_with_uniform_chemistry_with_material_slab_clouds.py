@@ -9,16 +9,19 @@ from jax import numpy as jnp
 from pint import UnitRegistry
 
 from potluck.basic_types import (
-    LogPressureValue,
+    LogMixingRatioValue,
     NonnegativeValue,
     NormalizedValue,
     PositiveValue,
     PressureDimension,
 )
 from potluck.calculate_RT import (
-    calculate_observed_fluxes_with_power_law_clouds_via_two_stream,
+    calculate_observed_fluxes_with_material_clouds_via_two_stream,
 )
-from potluck.compile_crosssection_data import curate_gas_crosssection_catalog
+from potluck.compile_crosssection_data import (
+    curate_cloud_crosssection_catalog,
+    curate_gas_crosssection_catalog,
+)
 from potluck.constants_and_conversions import AMU_IN_GRAMS
 from potluck.density import calculate_mass_from_radius_and_surface_gravity
 from potluck.material.absorbing.Hminus_functions import (
@@ -27,6 +30,7 @@ from potluck.material.absorbing.Hminus_functions import (
     compute_h_minus_opacity_factors,
 )
 from potluck.material.clouds.cloud_metrics import (
+    calculate_cloud_mixing_ratios_by_layer,
     convert_cloud_remaining_fraction_to_thickness,
 )
 from potluck.material.gases.molecular_metrics import (
@@ -38,7 +42,6 @@ from potluck.material.gases.molecular_metrics import (
 )
 from potluck.material.mixing_ratios import (
     UniformLogMixingRatios,
-    convert_two_level_mixing_ratios_by_species_from_levels_to_layers,
     generate_uniform_mixing_ratios,
 )
 from potluck.spectrum.bin import resample_spectral_quantity_to_new_wavelengths
@@ -50,6 +53,7 @@ from potluck.temperature.protocols import (
 from potluck.vertical.altitude import (
     altitudes_by_level_to_path_lengths,
     calculate_altitude_profile,
+    convert_coordinate_by_level_to_by_layer,
     convert_datatree_by_pressure_levels_to_pressure_layers,
 )
 from potluck.xarray_functional_wrappers import (
@@ -137,7 +141,7 @@ class EvenlyLogSpacedPressureProfileInputs(msgspec.Struct):
 def build_pressure_profile_from_log_pressures(
     pressure_profile_inputs: EvenlyLogSpacedPressureProfileInputs,
 ) -> PressureProfile:
-    log_pressures_by_level: np.ndarray = np.linspace(
+    log_pressures_by_level: jnp.ndarray = jnp.linspace(
         pressure_profile_inputs.shallowest_log10_pressure,
         pressure_profile_inputs.deepest_log10_pressure,
         pressure_profile_inputs.number_of_levels,
@@ -159,14 +163,14 @@ def build_pressure_profile_from_log_pressures(
 
     pressures_by_level_as_xarray: xr.DataArray = xr.DataArray(
         name="pressure",
-        data=jnp.array(pressures_by_level_in_cgs),
+        data=pressures_by_level_in_cgs,
         dims=("pressure",),
         attrs={"units": "barye"},
     )
 
     log_pressures_by_level_as_xarray: xr.DataArray = xr.DataArray(
         name="log10_pressure",
-        data=jnp.array(log_pressures_by_level_in_cgs),
+        data=log_pressures_by_level_in_cgs,
         dims=("pressure",),
         coords={"pressure": pressures_by_level_as_xarray},
         attrs={"units": "log10(barye)"},
@@ -227,46 +231,55 @@ def build_uniform_gas_chemistry(
     return mixing_ratios_by_level_as_xarray
 
 
-class PowerLawSlabCloudInputs(msgspec.Struct):
-    cloud_top_log10_pressure: LogPressureValue
-    cloud_log10_thickness: NonnegativeValue
+class SlabCloudInputs(msgspec.Struct):
+    uniform_log_mixing_ratio: LogMixingRatioValue
+    cloud_top_log10_pressure: float
+    cloud_log10_thickness: float
     pressure_units: str
-    power_law_exponent: float
-    single_scattering_albedo: NormalizedValue
-    maximum_optical_depth_at_reference_wavelength: NonnegativeValue
-    reference_wavelength_in_microns: NonnegativeValue = 1.00
-    areal_filling_fraction: NormalizedValue = 1.00
+    mean_particle_radius: float
+    radius_units: str
+    log10_particle_distribution_standard_deviation: float = 0.5
+    areal_filling_fraction: NormalizedValue = 1.0
+    additional_attributes: Optional[AttrsType] = msgspec.field(default_factory=dict)
 
 
-class SingleLayerPowerLawSlabCloudInputs(msgspec.Struct):
-    layer_1: PowerLawSlabCloudInputs
+MultipleSlabCloudInputs: TypeAlias = dict[str, SlabCloudInputs]
 
 
-MultiplePowerLawSlabCloudInputs: TypeAlias = dict[str, PowerLawSlabCloudInputs]
+class Na2SSlabCloudInputs(msgspec.Struct):
+    crystalline_Na2S_Mie: SlabCloudInputs
 
 
-class PowerLawSlabCloudSamples(msgspec.Struct):
-    cloud_top_log10_pressure: LogPressureValue
+class Mg2SiO4SlabCloudInputs(msgspec.Struct):
+    amorphous_forsterite_Mie: SlabCloudInputs
+
+
+class MgSiO3SlabCloudInputs(msgspec.Struct):
+    amorphous_enstatite_Mie: SlabCloudInputs
+
+
+class IronSlabCloudInputs(msgspec.Struct):
+    crystalline_iron_Mie: SlabCloudInputs
+
+
+class SlabCloudSamples(msgspec.Struct):
+    uniform_log_mixing_ratio: LogMixingRatioValue
+    cloud_top_log10_pressure: float
     cloud_thickness_relative_to_remaining_pressures: NormalizedValue
-    pressure_units: str
-    power_law_exponent: float
-    single_scattering_albedo: NormalizedValue
-    maximum_optical_depth_at_reference_wavelength: NonnegativeValue
-    reference_wavelength_in_microns: NonnegativeValue = 1.00
-    areal_filling_fraction: NormalizedValue = 1.00
+    log10_mean_particle_radius: float
+    log10_particle_distribution_standard_deviation: float = 0.5
+    areal_filling_fraction: NormalizedValue = 1.0
 
 
-def create_power_law_cloud_inputs_from_samples(
-    cloud_top_log10_pressure: LogPressureValue,
+def create_cloud_inputs_from_samples(
+    uniform_log_mixing_ratio: LogMixingRatioValue,
+    cloud_top_log10_pressure: float,
     cloud_thickness_relative_to_remaining_pressures: NormalizedValue,
-    pressure_units: str,
-    power_law_exponent: float,
-    single_scattering_albedo: NormalizedValue,
-    maximum_optical_depth_at_reference_wavelength: NonnegativeValue,
-    reference_wavelength_in_microns: NonnegativeValue,
-    areal_filling_fraction: NormalizedValue,
+    log10_mean_particle_radius: float,
+    log10_particle_distribution_standard_deviation: float,
     maximum_log10_pressure: float,
-) -> PowerLawSlabCloudInputs:
+    areal_filling_fraction: NormalizedValue = 1.0,
+) -> SlabCloudInputs:
     cloud_log10_thickness: PositiveValue = (
         convert_cloud_remaining_fraction_to_thickness(
             cloud_top_log10_pressure=cloud_top_log10_pressure,
@@ -275,93 +288,73 @@ def create_power_law_cloud_inputs_from_samples(
         )
     )
 
-    return PowerLawSlabCloudInputs(
+    return SlabCloudInputs(
+        uniform_log_mixing_ratio=uniform_log_mixing_ratio,
         cloud_top_log10_pressure=cloud_top_log10_pressure,
         cloud_log10_thickness=cloud_log10_thickness,
-        pressure_units=pressure_units,
-        power_law_exponent=power_law_exponent,
-        single_scattering_albedo=single_scattering_albedo,
-        maximum_optical_depth_at_reference_wavelength=maximum_optical_depth_at_reference_wavelength,
-        reference_wavelength_in_microns=reference_wavelength_in_microns,
+        pressure_units="barye",
+        mean_particle_radius=10**log10_mean_particle_radius,
+        radius_units="cm",
+        log10_particle_distribution_standard_deviation=log10_particle_distribution_standard_deviation,
         areal_filling_fraction=areal_filling_fraction,
     )
 
 
-def calculate_power_law_cloud_opacity_at_reference_wavelength(
-    log10_pressures_by_level: xr.DataArray,
-    power_law_slab_cloud_inputs: PowerLawSlabCloudInputs,
-) -> xr.DataArray:
-    cloud_top_pressure: NonnegativeValue = (
-        10**power_law_slab_cloud_inputs.cloud_top_log10_pressure
-    )
-
-    cloud_base_log10_pressure: LogPressureValue = (
-        power_law_slab_cloud_inputs.cloud_top_log10_pressure
-        + power_law_slab_cloud_inputs.cloud_log10_thickness
-    )
-    cloud_base_pressure: NonnegativeValue = 10**cloud_base_log10_pressure
-
-    maximum_optical_depth_at_reference_wavelength: NonnegativeValue = (
-        power_law_slab_cloud_inputs.maximum_optical_depth_at_reference_wavelength
-    )
-
-    cloudy_pressures: xr.DataArray = 10 ** (
-        log10_pressures_by_level.where(
-            (
-                log10_pressures_by_level
-                >= power_law_slab_cloud_inputs.cloud_top_log10_pressure
-            )
-            & (log10_pressures_by_level <= cloud_base_log10_pressure)
-        )
-    )
-
-    cloud_optical_depth_at_reference_wavelength: xr.DataArray = (
-        (
-            maximum_optical_depth_at_reference_wavelength
-            * (
-                (cloudy_pressures**2 - cloud_top_pressure**2)
-                / (cloud_base_pressure**2 - cloud_top_pressure**2)
-            )
-        )
-        .fillna(0.0)
-        .rename("cloud_optical_depth_at_reference_wavelength")
-    ).assign_attrs(
-        units="dimensionless",
-        reference_wavelength_in_microns=power_law_slab_cloud_inputs.reference_wavelength_in_microns,
-        power_law_exponent=power_law_slab_cloud_inputs.power_law_exponent,
-        single_scattering_albedo=power_law_slab_cloud_inputs.single_scattering_albedo,
-        areal_filling_fraction=power_law_slab_cloud_inputs.areal_filling_fraction,
-    )
-
-    return cloud_optical_depth_at_reference_wavelength
-
-
-def build_power_law_cloud_profiles(
-    multiple_power_law_slab_cloud_inputs: MultiplePowerLawSlabCloudInputs,
+def build_uniform_slab_cloud_chemistry(
+    multiple_slab_cloud_inputs: MultipleSlabCloudInputs,
     pressure_profile: PressureProfile,
-) -> CloudPrescribedProfile:
-    # in short, compile a list of profiles at the reference wavelength
-    # then, at some point we will back out the attenutation and scattering
-    # coefficients for the two-stream routine
-
-    multiple_power_law_slab_cloud_inputs_as_dict: dict[str, PowerLawSlabCloudInputs] = (
-        (msgspec.structs.asdict(multiple_power_law_slab_cloud_inputs))
-        if isinstance(multiple_power_law_slab_cloud_inputs, msgspec.Struct)
-        else multiple_power_law_slab_cloud_inputs
+) -> CloudChemistryProfile:
+    multiple_slab_cloud_inputs_as_dict: dict[str, SlabCloudInputs] = (
+        (msgspec.structs.asdict(multiple_slab_cloud_inputs))
+        if isinstance(multiple_slab_cloud_inputs, msgspec.Struct)
+        else multiple_slab_cloud_inputs
     )
 
-    cloud_mixing_ratios_by_level: xr.Dataset = xr.Dataset(
+    cloud_mixing_ratios_by_layer: xr.Dataset = xr.Dataset(
         data_vars={
-            cloud_layer_name: calculate_power_law_cloud_opacity_at_reference_wavelength(
-                log10_pressures_by_level=pressure_profile.log_pressures_by_level,
-                power_law_slab_cloud_inputs=slab_cloud_inputs,
+            cloud_species_name: xr.DataArray(
+                data=calculate_cloud_mixing_ratios_by_layer(
+                    log10_uniform_cloud_mixing_ratio=slab_cloud_inputs.uniform_log_mixing_ratio,
+                    cloud_top_log10_pressure=slab_cloud_inputs.cloud_top_log10_pressure,
+                    cloud_log10_thickness=slab_cloud_inputs.cloud_log10_thickness,
+                    log10_pressures_by_level=pressure_profile.log_pressures_by_level,
+                ),
+                dims=("pressure",),
+                attrs={
+                    "units": "mol/mol",
+                    "mean_particle_radius": slab_cloud_inputs.mean_particle_radius,
+                    "radius_units": slab_cloud_inputs.radius_units,
+                    "log10_particle_distribution_standard_deviation": slab_cloud_inputs.log10_particle_distribution_standard_deviation,
+                    "areal_filling_fraction": slab_cloud_inputs.areal_filling_fraction,
+                },
             )
-            for cloud_layer_name, slab_cloud_inputs in multiple_power_law_slab_cloud_inputs_as_dict.items()
+            for cloud_species_name, slab_cloud_inputs in multiple_slab_cloud_inputs_as_dict.items()
         },
-        coords=pressure_profile.coords,
+        coords={
+            "pressure": convert_coordinate_by_level_to_by_layer(
+                pressure_profile.pressure
+            )
+        },
     )
 
-    return cloud_mixing_ratios_by_level
+    return cloud_mixing_ratios_by_layer
+
+
+def renormalize_chemistry_profile_with_clouds(
+    gas_chemistry_profile: GasChemistryProfile,
+    cloud_chemistry_profile: CloudChemistryProfile,
+    total_number_densities_by_layer: xr.DataArray,
+) -> GasChemistryProfile:
+    renormalization_factor: float = 1 - (
+        cloud_chemistry_profile.to_dataarray(dim="species").sum(dim="species")
+        / total_number_densities_by_layer
+    )
+
+    renormalized_gas_chemistry_profile: GasChemistryProfile = (
+        gas_chemistry_profile / renormalization_factor
+    )
+
+    return renormalized_gas_chemistry_profile
 
 
 def build_temperature_profile(
@@ -389,12 +382,12 @@ def build_temperature_profile(
     return temperatures_by_level_as_xarray
 
 
-def compile_vertical_structure_with_power_law_clouds(
+def compile_vertical_structure_with_clouds(
     fundamental_parameters: xr.Dataset,
     pressure_profile: xr.Dataset,
     temperature_profile: xr.DataArray,
     gas_chemistry: xr.Dataset,
-    cloud_profile: xr.Dataset,
+    cloud_chemistry: xr.Dataset,
     additional_attributes: Optional[AttrsType] = None,
 ) -> xr.DataTree:
     planet_mass_in_g: float = calculate_mass_from_radius_and_surface_gravity(
@@ -472,24 +465,11 @@ def compile_vertical_structure_with_power_law_clouds(
         name="mixing_ratios", dataset=mixing_ratios_by_level
     )
 
-    cloud_reference_optical_depths_by_level: xr.Dataset = (
-        build_power_law_cloud_profiles(
-            multiple_power_law_slab_cloud_inputs=cloud_profile,
-            pressure_profile=pressure_profile,
-        )
-    )
-
-    cloud_reference_optical_depths_by_level_node: xr.DataTree = xr.DataTree(
-        name="cloud_reference_optical_depths",
-        dataset=cloud_reference_optical_depths_by_level,
-    )
-
     atmospheric_structure_by_level: xr.DataTree = xr.DataTree(
         name="atmospheric_structure",
         children={
             "vertical_structure": vertical_structure_by_level_node,
             "gas_mixing_ratios": mixing_ratios_by_level_node,
-            "cloud_reference_optical_depths": cloud_reference_optical_depths_by_level_node,
         },
     )
 
@@ -498,42 +478,6 @@ def compile_vertical_structure_with_power_law_clouds(
             atmospheric_structure_by_level
         )
     )
-
-    species_with_discrete_boundaries: list[str] = [
-        species_name
-        for species_name in gas_chemistry.data_vars
-        if "boundary_log_pressure" in gas_chemistry[species_name].attrs
-    ]
-
-    if species_with_discrete_boundaries:
-        for species in species_with_discrete_boundaries:
-            species_mixing_ratios: xr.DataArray = atmospheric_structure_by_layer[
-                "gas_mixing_ratios"
-            ][species]
-
-            species_boundary_log_pressure: float = species_mixing_ratios.attrs[
-                "boundary_log_pressure"
-            ]
-            species_shallow_log_mixing_ratio: float = species_mixing_ratios.attrs[
-                "shallow_log_mixing_ratio"
-            ]
-            species_deep_log_mixing_ratio: float = species_mixing_ratios.attrs[
-                "deep_log_mixing_ratio"
-            ]
-
-            species_mixing_ratio_values: np.ndarray = species_mixing_ratios.values
-
-            # using the values property means the operation is done in place on the underlying array,
-            # so no need to reassign
-            species_mixing_ratio_values: np.ndarray = (
-                convert_two_level_mixing_ratios_by_species_from_levels_to_layers(
-                    species_mixing_ratio_values,
-                    species_shallow_log_mixing_ratio,
-                    species_deep_log_mixing_ratio,
-                    species_boundary_log_pressure,
-                    pressure_profile.log_pressures_by_level,
-                )
-            )
 
     gas_number_densities_by_layer: xr.Dataset = xr.apply_ufunc(
         mixing_ratios_to_number_densities_by_species,
@@ -586,13 +530,6 @@ def compile_vertical_structure_with_power_law_clouds(
         dataset=gas_number_densities_by_layer.get(other_gas_species),
     )
 
-    atmospheric_structure_by_layer: xr.DataTree = atmospheric_structure_by_layer.assign(
-        {
-            "gas_number_densities": gas_number_densities_by_layer_node,
-            "hminus_number_densities": hminus_number_densities_by_layer_node,
-        }
-    )
-
     path_lengths_by_layer_in_cm: xr.DataArray = altitudes_by_level_to_path_lengths(
         altitudes_by_level_in_cm
     )
@@ -602,6 +539,45 @@ def compile_vertical_structure_with_power_law_clouds(
             {"path_lengths": path_lengths_by_layer_in_cm}
         )
     )
+
+    total_number_densities_by_layer: xr.Dataset = calculate_total_number_density(
+        pressure_in_cgs=atmospheric_structure_by_layer[
+            "vertical_structure"
+        ].pressures_by_layer,
+        temperatures_in_K=atmospheric_structure_by_layer[
+            "vertical_structure"
+        ].temperatures_by_layer,
+    )
+
+    cloud_number_densities_by_layer: xr.Dataset = (
+        total_number_densities_by_layer * cloud_chemistry
+    )
+
+    for cloud_species in cloud_number_densities_by_layer.data_vars.keys():
+        cloud_number_densities_by_layer[cloud_species].attrs = cloud_chemistry[
+            cloud_species
+        ].attrs
+        cloud_number_densities_by_layer[cloud_species].attrs["units"] = "cm^-3"
+
+    cloud_number_densities_by_layer_node: xr.DataTree = xr.DataTree(
+        name="cloud_number_densities", dataset=cloud_number_densities_by_layer
+    )
+
+    atmospheric_structure_by_layer: xr.DataTree = atmospheric_structure_by_layer.assign(
+        {
+            "gas_number_densities": gas_number_densities_by_layer_node,
+            "hminus_number_densities": hminus_number_densities_by_layer_node,
+            "cloud_number_densities": cloud_number_densities_by_layer_node,
+        }
+    )
+
+    atmospheric_structure_by_layer["gas_number_densities"] = (
+        renormalize_chemistry_profile_with_clouds(
+            atmospheric_structure_by_layer["gas_number_densities"].to_dataset(),
+            cloud_number_densities_by_layer,
+            total_number_densities_by_layer,
+        )
+    ).assign_attrs(**atmospheric_structure_by_layer["gas_number_densities"].attrs)
 
     return atmospheric_structure_by_layer
 
@@ -657,12 +633,12 @@ def build_observable_inputs_by_spectral_groups(
     return observable_input_dataset
 
 
-def build_forward_model(
+def build_forward_model_with_clouds(
     atmospheric_structure_by_layer: xr.DataTree,
     temperature_profile: xr.DataArray,
-    crosssection_catalog: xr.Dataset,
+    gas_crosssection_catalog: xr.Dataset,
+    cloud_crosssection_catalog: xr.DataTree,
     observable_inputs: xr.Dataset,
-    crosssection_catalog_ready_to_use: bool = False,  # i.e. it has been pre-interpolated, for example if the temperature profile is fixed
     filler_species: Optional[str] = "h2he",
     h2_filler_fraction: Optional[float] = 0.83,
 ) -> xr.DataTree:
@@ -670,39 +646,30 @@ def build_forward_model(
         name="observable_parameters", dataset=observable_inputs
     )
 
-    crosssection_catalog_with_wavelengths_in_cm = convert_units(
-        crosssection_catalog, {"wavelength": "cm", "pressure": "barye"}
+    pressures_by_layer: xr.DataArray = (
+        atmospheric_structure_by_layer.vertical_structure.pressures_by_layer
     )
 
-    # TODO: in principle, this check can be done automatically. If its pressure and temperature
-    # coordinates match the pressure and temperature coordinates of the atmospheric structure,
-    # then the crosssection catalog is ready to use.
-    if crosssection_catalog_ready_to_use:
-        crosssection_catalog_interpolated_to_model: xr.Dataset = (
-            crosssection_catalog_with_wavelengths_in_cm
-        )
+    temperatures_by_layer: xr.DataArray = (
+        atmospheric_structure_by_layer.vertical_structure.temperatures_by_layer
+    )
 
-    else:
-        pressures_by_layer: xr.DataArray = (
-            atmospheric_structure_by_layer.vertical_structure.pressures_by_layer
-        )
+    gas_species_present_in_model: Iterable[str] = (
+        atmospheric_structure_by_layer.gas_number_densities.data_vars.keys()
+    )
 
-        temperatures_by_layer: xr.DataArray = (
-            atmospheric_structure_by_layer.vertical_structure.temperatures_by_layer
-        )
+    gas_crosssection_catalog_with_wavelengths_in_cm = convert_units(
+        gas_crosssection_catalog, {"wavelength": "cm", "pressure": "barye"}
+    )
 
-        species_present_in_model: Iterable[str] = (
-            atmospheric_structure_by_layer.gas_number_densities.data_vars.keys()
+    gas_crosssection_catalog_interpolated_to_model: xr.Dataset = (
+        curate_gas_crosssection_catalog(
+            crosssection_catalog=gas_crosssection_catalog_with_wavelengths_in_cm,
+            temperatures_by_layer=temperatures_by_layer,
+            pressures_by_layer=pressures_by_layer,
+            species_present_in_model=gas_species_present_in_model,
         )
-
-        crosssection_catalog_interpolated_to_model: xr.Dataset = (
-            curate_gas_crosssection_catalog(
-                crosssection_catalog=crosssection_catalog_with_wavelengths_in_cm,
-                temperatures_by_layer=temperatures_by_layer,
-                pressures_by_layer=pressures_by_layer,
-                species_present_in_model=species_present_in_model,
-            )
-        )
+    )
 
     if "hminus_number_densities" in atmospheric_structure_by_layer:
         h_minus_opacity_factors: xr.Dataset = compute_h_minus_opacity_factors(
@@ -715,24 +682,43 @@ def build_forward_model(
             compile_anionic_opacity_crosssections(
                 h_minus_opacity_factors,
                 temperatures_by_layer,
-                crosssection_catalog.wavelength,
+                gas_crosssection_catalog.wavelength,
             )
         ).assign_coords(
-            wavelength=crosssection_catalog_with_wavelengths_in_cm.wavelength
+            wavelength=gas_crosssection_catalog_with_wavelengths_in_cm.wavelength
         )
 
-        crosssection_catalog_interpolated_to_model[filler_species] += (
+        gas_crosssection_catalog_interpolated_to_model[filler_species] += (
             h_minus_opacity_crosssections
         )
 
-    crosssection_catalog_node: xr.DataTree = xr.DataTree(
-        name="crosssection_catalog",
-        dataset=crosssection_catalog_interpolated_to_model,
+    cloud_species_present_in_model: Iterable[str] = (
+        atmospheric_structure_by_layer.cloud_number_densities.data_vars.keys()
+    )
+
+    for cloud_species in cloud_species_present_in_model:
+        cloud_crosssection_catalog[cloud_species] = cloud_crosssection_catalog[
+            cloud_species
+        ].map_over_datasets(convert_units, {"wavelength": "cm"})
+
+    cloud_crosssection_catalog_interpolated_to_model: xr.Dataset = (
+        curate_cloud_crosssection_catalog(
+            crosssection_catalog=cloud_crosssection_catalog,
+            species_present_in_model=cloud_species_present_in_model,
+        )
+    )
+
+    gas_crosssection_catalog_node: xr.DataTree = xr.DataTree(
+        name="gas_crosssection_catalog",
+        dataset=gas_crosssection_catalog_interpolated_to_model,
     )
 
     reference_data_node: xr.DataTree = xr.DataTree(
         name="reference_data",
-        children={"gas_crosssection_catalog": crosssection_catalog_node},
+        children={
+            "gas_crosssection_catalog": gas_crosssection_catalog_node,
+            "cloud_crosssection_catalog": cloud_crosssection_catalog_interpolated_to_model,
+        },
     )
 
     temperature_profile_node: xr.DataTree = xr.DataTree(
@@ -823,13 +809,14 @@ def compile_crosssection_catalog_for_forward_model(
     return crosssection_catalog_node
 
 
-def calculate_power_law_cloudy_emission_model_with_spectral_groups(
-    forward_model_inputs: xr.DataTree, resampling_fwhm_fraction: float
+def calculate_material_cloudy_emission_model_with_spectral_groups(
+    forward_model_inputs: xr.DataTree, resampling_fwhm_fraction: Optional[float] = None
 ) -> xr.DataArray:
-    emission_fluxes = calculate_observed_fluxes_with_power_law_clouds_via_two_stream(
-        forward_model_inputs=forward_model_inputs
+    emission_fluxes: xr.DataArray = (
+        calculate_observed_fluxes_with_material_clouds_via_two_stream(
+            forward_model_inputs=forward_model_inputs
+        )
     )
-    # emission_fluxes.to_netcdf(current_directory / "test.nc")
 
     observable_parameters: xr.Dataset = forward_model_inputs[
         "observable_parameters"
