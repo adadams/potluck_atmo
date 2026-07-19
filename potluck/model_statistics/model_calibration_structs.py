@@ -20,9 +20,9 @@ class JHKsModelCalibrationInputs(msgspec.Struct):
     flux_calibration_Ks_band: float
 
 
-class G395ModelCalibrationInputs(msgspec.Struct):
-    JWST_flux_scaled_error_inflation_factor: NonnegativeValue
-    JWST_log10_constant_error_inflation_term: float
+class G395MModelCalibrationInputs(msgspec.Struct):
+    flux_scaled_error_inflation_factor: NonnegativeValue
+    log10_constant_error_inflation_term: float
 
 
 class JHG395ModelCalibrationInputs(msgspec.Struct):
@@ -46,3 +46,12 @@ class JHKsG395ModelCalibrationInputs(msgspec.Struct):
 
     JWST_flux_scaled_error_inflation_factor: NonnegativeValue
     JWST_log10_constant_error_inflation_term: float
+
+
+class JHKsG395UniformModelCalibrationInputs(msgspec.Struct):
+    flux_scaled_error_inflation_factor: NonnegativeValue
+    log10_constant_error_inflation_term: float
+
+    flux_calibration_J_band: float
+    flux_calibration_H_band: float
+    flux_calibration_Ks_band: float
