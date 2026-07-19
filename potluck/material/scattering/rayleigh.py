@@ -1,3 +1,6 @@
+from time import time
+
+import jax
 import numpy as np
 import xarray as xr
 
@@ -52,6 +55,7 @@ def calculate_rayleigh_scattering_crosssections(
         ),
     ),
 )
+@jax.jit
 def calculate_rayleigh_scattering_attenuation_coefficients(
     wavelengths_in_cm: float | np.ndarray[np.float64],
     rayleigh_scattering_crosssections: float | np.ndarray[np.float64],
@@ -73,6 +77,7 @@ def calculate_two_stream_scattering_components(
     number_density: xr.DataArray,
     # reference_frequency: float = REFERENCE_FREQUENCY_IN_HZ,
 ) -> TwoStreamScatteringCoefficients:
+    start_time: float = time()
     if "h2" in number_density.species:
         rayleigh_scattering_crosssections: xr.DataArray = (
             calculate_H2_rayleigh_scattering_crosssections_in_cm2(
@@ -106,6 +111,9 @@ def calculate_two_stream_scattering_components(
             )
         )
 
+    end_time: float = time()
+    print(f"Rayleigh scattering took {end_time - start_time} seconds")
+
     forward_scattering_attentuation_coefficients: float | np.ndarray[np.float64] = (
         0.5 * rayleigh_scattering_attenuation_coefficients
     )
@@ -120,6 +128,7 @@ def calculate_two_stream_scattering_components(
     )
 
 
+@jax.jit
 def calculate_rayleigh_scattering_crosssections_from_refractive_indices(
     wavelengths_in_cm: float | np.ndarray[np.float64],
     number_density: float | np.ndarray[np.float64],

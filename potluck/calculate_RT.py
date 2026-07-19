@@ -1,7 +1,7 @@
-import time
 from collections.abc import Callable
 from dataclasses import asdict, astuple
 from pathlib import Path
+from time import time
 from typing import Final, Optional
 
 import jax
@@ -26,7 +26,6 @@ from potluck.material.absorbing.from_crosssections import (
 )
 from potluck.material.two_stream import (
     compile_composite_two_stream_parameters,
-    compile_composite_two_stream_parameters_with_gas_and_clouds,
     compile_composite_two_stream_parameters_with_gas_and_material_clouds,
     compile_composite_two_stream_parameters_with_gas_and_power_law_clouds,
     compile_composite_two_stream_parameters_with_gas_only,
@@ -255,6 +254,7 @@ def calculate_observed_transmission_spectrum(
 def compile_custom_model_metrics(
     forward_model_inputs: xr.DataTree, emission_flux: xr.DataArray
 ) -> dict[str, float]:
+
     # here we'll pull the C/O ratio, metallicity, and effective temperature
     atmospheric_structure_by_layer: xr.DataArray = forward_model_inputs[
         "atmospheric_structure_by_layer"
@@ -268,9 +268,12 @@ def compile_custom_model_metrics(
     C_to_O_ratio: NonnegativeValue = gas_number_densities_by_layer.attrs["c_to_o"]
     metallicity: float = gas_number_densities_by_layer.attrs["metallicity"]
 
+    start_time: float = time()
     effective_temperature_in_K: TemperatureValue = calculate_effective_temperature(
         emission_flux_density=emission_flux
     )
+    end_time: float = time()
+    print(f"Time to calculate effective temperature: {end_time - start_time}")
 
     return {
         "C_to_O_ratio": C_to_O_ratio,
@@ -279,89 +282,10 @@ def compile_custom_model_metrics(
     }
 
 
-# TODO: ideally we can refine the interface for these sorts of functions.
-# In other words, instead of providing the entire forward model input datatree,
-# there could be a specific "pruning" of the tree to match the interface for a function
-# like this. This would also be a helpful part of the goal of using xarray dataset/datatree
-# protocols to prescribe what components are needed as arguments for a function. That sort of
-# thing is currently obscured by passing an entire xarray structure as a composite argument.
-def calculate_observed_fluxes_with_clouds_via_two_stream(
-    forward_model_inputs: xr.DataTree,
-):
-    temperatures_by_level: xr.DataArray = forward_model_inputs[
-        "temperature_profile_by_level"
-    ].temperature
-
-    atmospheric_structure_by_layer: xr.DataArray = forward_model_inputs[
-        "atmospheric_structure_by_layer"
-    ]
-
-    vertical_structure_by_layer: xr.DataArray = atmospheric_structure_by_layer[
-        "vertical_structure"
-    ]
-
-    number_densities_by_layer: xr.DataArray = (
-        atmospheric_structure_by_layer["gas_number_densities"]
-        .to_dataset()
-        .to_dataarray(dim="species")
-    )
-
-    gas_crosssection_catalog: xr.Dataset = forward_model_inputs["reference_data"][
-        "gas_crosssection_catalog"
-    ].to_dataset()
-
-    gas_crosssection_catalog_as_dataarray: xr.DataArray = (
-        gas_crosssection_catalog.to_array(dim="species", name="crosssections")
-    )
-
-    model_wavelengths_in_cm: xr.DataArray = gas_crosssection_catalog.wavelength
-
-    thermal_intensities: xr.Dataset = compile_thermal_structure_for_forward_model(
-        temperatures_by_level=temperatures_by_level,
-        model_wavelengths_in_cm=model_wavelengths_in_cm,
-    )
-
-    path_lengths_in_cm: xr.DataArray = vertical_structure_by_layer.path_lengths
-
-    # TODO: there is probably a way to extend "set_result_name_and_units" so we can remove the tuple/class-like return structures
-    two_stream_parameters: TwoStreamParameters = (
-        compile_composite_two_stream_parameters_with_gas_and_clouds(
-            wavelengths_in_cm=model_wavelengths_in_cm,
-            gas_crosssections=gas_crosssection_catalog_as_dataarray,
-            gas_number_density=number_densities_by_layer,
-            cloud_crosssections=forward_model_inputs["reference_data"][
-                "cloud_crosssection_catalog"
-            ],
-            cloud_number_densities=atmospheric_structure_by_layer[
-                "cloud_number_densities"
-            ],
-            path_lengths=path_lengths_in_cm,
-        )
-    )
-
-    RT_Toon1989_inputs: RTToon1989Inputs = RTToon1989Inputs(
-        thermal_intensity=thermal_intensities.thermal_intensity_by_layer,
-        delta_thermal_intensity=thermal_intensities.delta_thermal_intensity_by_layer,
-        **asdict(two_stream_parameters),
-    )
-
-    emitted_twostream_flux: xr.DataArray = RT_Toon1989(*astuple(RT_Toon1989_inputs))
-
-    observed_twostream_flux: xr.DataArray = (
-        emitted_twostream_flux
-        * (
-            vertical_structure_by_layer.planet_radius
-            / forward_model_inputs["observable_parameters"].distance_to_system
-        )
-        ** 2
-    ).rename("observed_twostream_flux")
-
-    return observed_twostream_flux
-
-
 def calculate_observed_fluxes_with_material_clouds_via_two_stream(
     forward_model_inputs: xr.DataTree,
 ) -> xr.DataArray:
+    start_time: float = time()
     temperatures_by_level: xr.DataArray = forward_model_inputs[
         "temperature_profile_by_level"
     ].temperature
@@ -389,7 +313,12 @@ def calculate_observed_fluxes_with_material_clouds_via_two_stream(
     )
 
     model_wavelengths_in_cm: xr.DataArray = gas_crosssection_catalog.wavelength
+    end_time: float = time()
+    print(
+        f"Calculate_observed_fluxes... Crosssection compilation took {end_time - start_time} seconds"
+    )
 
+    start_time: float = time()
     thermal_intensities: xr.Dataset = compile_thermal_structure_for_forward_model(
         temperatures_by_level=temperatures_by_level,
         model_wavelengths_in_cm=model_wavelengths_in_cm,
@@ -407,9 +336,13 @@ def calculate_observed_fluxes_with_material_clouds_via_two_stream(
     ]
 
     assumed_uniform_areal_filling_fraction: NormalizedValue = areal_filling_fractions[0]
+    end_time: float = time()
+    print(
+        f"Calculate_observed_fluxes... Thermal structure compilation and cloud fraction unpacking took {end_time - start_time} seconds"
+    )
 
+    start_time: float = time()
     # TODO: this sort of logic could be isolated to facilitate a more general "multi-column" model.
-    start_time: float = time.time()
     clear_two_stream_parameters, cloudy_two_stream_parameters = (
         compile_composite_two_stream_parameters_with_gas_and_material_clouds(
             wavelengths_in_cm=model_wavelengths_in_cm,
@@ -424,7 +357,12 @@ def calculate_observed_fluxes_with_material_clouds_via_two_stream(
             path_lengths=path_lengths_in_cm,
         )
     )
+    end_time: float = time()
+    print(
+        f"Calculate_observed_fluxes... Two-stream parameter compilation took {end_time - start_time} seconds"
+    )
 
+    start_time: float = time()
     batched_scattering_asymmetry_parameters: Array = jnp.stack(
         [
             clear_two_stream_parameters.scattering_asymmetry_parameter.values,
@@ -447,7 +385,10 @@ def calculate_observed_fluxes_with_material_clouds_via_two_stream(
     batched_RT_function: Callable = jax.vmap(
         RT_Toon1989, in_axes=(None, None, 0, 0, 0, None, None)
     )
+    end_time: float = time()
+    print(f"RT pre-setup took {end_time - start_time} seconds")
 
+    start_time: float = time()
     clear_emitted_twostream_flux, cloudy_emitted_twostream_flux = batched_RT_function(
         thermal_intensities.thermal_intensity_by_layer.values,
         thermal_intensities.delta_thermal_intensity_by_layer.values,
@@ -457,15 +398,13 @@ def calculate_observed_fluxes_with_material_clouds_via_two_stream(
         STREAM_COSINE_ANGLES,
         STREAM_WEIGHTS,
     )
+    end_time: float = time()
+    print(f"RT calculation took {end_time - start_time} seconds")
 
+    start_time: float = time()
     combined_emitted_flux = (
         assumed_uniform_areal_filling_fraction * cloudy_emitted_twostream_flux
     ) + ((1.0 - assumed_uniform_areal_filling_fraction) * clear_emitted_twostream_flux)
-
-    end_time: float = time.time()
-    print(
-        f"calculate_observed_fluxes_with_material_clouds_via_two_stream: {end_time - start_time}"
-    )
 
     emitted_twostream_flux = xr.DataArray(
         data=combined_emitted_flux,
@@ -494,6 +433,9 @@ def calculate_observed_fluxes_with_material_clouds_via_two_stream(
         .rename("observed_twostream_flux")
         .assign_attrs(**custom_model_metrics)
     )
+
+    end_time: float = time()
+    print(f"Rest of calculated_observed_fluxes... took {end_time - start_time} seconds")
 
     return observed_twostream_flux
 
@@ -866,6 +808,8 @@ def calculate_observed_fluxes_without_clouds_via_two_stream(
         delta_thermal_intensity=thermal_intensities.delta_thermal_intensity_by_layer,
         **asdict(two_stream_parameters),
     )
+
+    print(f"{RT_Toon1989_inputs=}")
 
     emitted_twostream_flux: xr.DataArray = RT_Toon1989(*astuple(RT_Toon1989_inputs))
 

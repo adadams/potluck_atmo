@@ -1,3 +1,5 @@
+from time import time
+
 import xarray as xr
 
 
@@ -10,8 +12,9 @@ def curate_gas_crosssection_catalog(
     # a "trick" to make sure the species are in the same order
     crosssection_catalog_with_model_species: xr.Dataset = crosssection_catalog.get(
         species_present_in_model
-    )
+    )  # .to_dataarray(dim="species")
 
+    start_time: float = time()
     interpolated_crosssection_catalog: xr.Dataset = (
         crosssection_catalog_with_model_species.interp(
             pressure=pressures_by_layer,
@@ -19,8 +22,10 @@ def curate_gas_crosssection_catalog(
             method="linear",
         )
     )
+    end_time: float = time()
+    print(f"Interpolation took {end_time - start_time} seconds")
 
-    return interpolated_crosssection_catalog
+    return interpolated_crosssection_catalog  # .to_dataset(dim="species")
 
 
 def compile_crosssection_data_for_forward_model(

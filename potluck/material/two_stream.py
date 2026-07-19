@@ -1,4 +1,5 @@
 from collections.abc import Iterable
+from time import time
 from typing import TypeAlias
 
 import xarray as xr
@@ -91,7 +92,7 @@ def compile_gas_two_stream_inputs_by_species(
             "backward_scattering_coefficients": cumulative_backward_scattering_coefficients,
             "absorption_coefficients": cumulative_absorption_coefficients,
         }
-    )
+    )  # .to_array(dim="opacity_type")
 
 
 def compile_gas_two_stream_inputs(
@@ -99,13 +100,20 @@ def compile_gas_two_stream_inputs(
     crosssections: xr.DataArray,  # (species, wavelength, pressure)
     number_density: xr.DataArray,  # (species, pressure)
 ) -> xr.Dataset:
+    start_time: float = time()
     gas_two_stream_inputs_by_species: xr.Dataset = (
         compile_gas_two_stream_inputs_by_species(
             wavelengths_in_cm, crosssections, number_density
         )
     )
+    end_time: float = time()
+    print(
+        f"Gas two stream inputs without summing over species took {end_time - start_time} seconds"
+    )
 
-    return gas_two_stream_inputs_by_species.sum("species")
+    return gas_two_stream_inputs_by_species.sum(
+        "species"
+    )  # .to_dataset(dim="opacity_type")
 
 
 """
@@ -313,11 +321,15 @@ def compile_composite_two_stream_parameters_with_gas_and_material_clouds(
     cloud_number_densities: xr.Dataset,
     path_lengths: xr.DataArray,  # (pressure,)
 ) -> TwoStreamParameters:
+    start_time: float = time()
     gas_two_stream_inputs: xr.Dataset = compile_gas_two_stream_inputs(
         wavelengths_in_cm, gas_crosssections, gas_number_density
     )
     # gas_two_stream_inputs.to_netcdf("gas_two_stream_inputs.nc")
+    end_time: float = time()
+    print(f"Gas two stream inputs took {end_time - start_time} seconds")
 
+    start_time: float = time()
     # TODO: IMPORTANT, this does not appear to handle multiple material cloud layers!!!
     for cloud_species in cloud_crosssections.children:
         cloud_crosssections_for_species: xr.DataArray = cloud_crosssections[
@@ -384,6 +396,8 @@ def compile_composite_two_stream_parameters_with_gas_and_material_clouds(
                 "absorption_coefficients": cloud_absorption_dataarray,
             }
         )
+    end_time: float = time()
+    print(f"Cloud compilation took {end_time - start_time} seconds")
 
     return (
         compile_two_stream_parameters(
