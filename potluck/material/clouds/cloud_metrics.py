@@ -223,6 +223,124 @@ def calculate_power_law_cloud_two_stream_parameters_at_reference_wavelength(
     )
 
 
+@set_result_name_and_units(
+    result_names=(
+        "forward_scattering_coefficients",
+        "backward_scattering_coefficients",
+        "absorption_coefficients",
+    ),
+    units=tuple(["cm^-1"] * 3),
+)
+@Dimensionalize(
+    argument_dimensions=(
+        (PressureDimension,),
+        (PressureDimension,),
+        (PressureDimension,),
+        None,
+        (WavelengthDimension,),
+        None,
+        None,
+        None,
+        None,
+        None,
+    ),
+    result_dimensions=(
+        (WavelengthDimension, PressureDimension),
+        (WavelengthDimension, PressureDimension),
+        (WavelengthDimension, PressureDimension),
+    ),
+)
+def calculate_power_law_cloud_two_stream_parameters_across_wavelengths_with_wavelength_dependent_scattering(
+    cloud_forward_scattering_coefficients_at_reference_wavelength_by_layer: np.ndarray,
+    cloud_backward_scattering_coefficients_at_reference_wavelength_by_layer: np.ndarray,
+    cloud_absorption_coefficients_at_reference_wavelength_by_layer: np.ndarray,
+    power_law_exponent: float,
+    wavelengths_in_cm: np.ndarray[NonnegativeValue],
+    reference_wavelength_in_microns: NonnegativeValue = 1.00,
+    single_scattering_albedo_at_reference_wavelength: NormalizedValue = 0.0,
+    scattering_asymmetry_parameter_at_reference_wavelength: float = 0.0,
+    single_scattering_albedo_log_wavelength_slope: float = 0.0,
+    scattering_asymmetry_parameter_log_wavelength_slope: float = 0.0,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    reference_wavelength_in_cm: float = reference_wavelength_in_microns * 1e-4
+
+    power_law_multiplicative_factors: np.ndarray = (
+        (wavelengths_in_cm / reference_wavelength_in_cm) ** power_law_exponent
+    )[:, None]  # (n_wavelengths, n_layers)
+
+    if (
+        single_scattering_albedo_log_wavelength_slope == 0.0
+        and scattering_asymmetry_parameter_log_wavelength_slope == 0.0
+    ):
+        return (
+            cloud_forward_scattering_coefficients_at_reference_wavelength_by_layer
+            * power_law_multiplicative_factors,
+            cloud_backward_scattering_coefficients_at_reference_wavelength_by_layer
+            * power_law_multiplicative_factors,
+            cloud_absorption_coefficients_at_reference_wavelength_by_layer
+            * power_law_multiplicative_factors,
+        )
+
+    wavelengths_in_microns: np.ndarray = wavelengths_in_cm * 1e4
+    log_wavelength_ratio: np.ndarray = np.log10(
+        wavelengths_in_microns / reference_wavelength_in_microns
+    )  # (n_wavelengths,)
+
+    w0_by_wavelength: np.ndarray = (
+        single_scattering_albedo_at_reference_wavelength
+        + single_scattering_albedo_log_wavelength_slope * log_wavelength_ratio
+    )  # (n_wavelengths,)
+    w0_by_wavelength = np.clip(w0_by_wavelength, 0.0, 0.999)
+
+    g_by_wavelength: np.ndarray = (
+        scattering_asymmetry_parameter_at_reference_wavelength
+        + scattering_asymmetry_parameter_log_wavelength_slope * log_wavelength_ratio
+    )  # (n_wavelengths,)
+    g_by_wavelength = np.clip(g_by_wavelength, -1.0, 1.0)
+
+    cloud_extinction_at_reference: np.ndarray = (
+        cloud_forward_scattering_coefficients_at_reference_wavelength_by_layer
+        + cloud_backward_scattering_coefficients_at_reference_wavelength_by_layer
+        + cloud_absorption_coefficients_at_reference_wavelength_by_layer
+    )  # (n_layers,)
+
+    cloud_extinction_by_wavelength: np.ndarray = (
+        cloud_extinction_at_reference[None, :] * power_law_multiplicative_factors
+    )  # (n_wavelengths, n_layers)
+
+    absorption_fraction_by_wavelength: np.ndarray = (1.0 - w0_by_wavelength)[
+        :, None
+    ]  # (n_wavelengths, 1)
+    scattering_fraction_by_wavelength: np.ndarray = w0_by_wavelength[:, None]
+
+    forward_fraction_by_wavelength: np.ndarray = ((1.0 + g_by_wavelength) / 2.0)[
+        :, None
+    ]  # (n_wavelengths, 1)
+    backward_fraction_by_wavelength: np.ndarray = ((1.0 - g_by_wavelength) / 2.0)[
+        :, None
+    ]
+
+    absorption_coefficients: np.ndarray = (
+        cloud_extinction_by_wavelength * absorption_fraction_by_wavelength
+    )
+    forward_scattering_coefficients: np.ndarray = (
+        cloud_extinction_by_wavelength
+        * scattering_fraction_by_wavelength
+        * forward_fraction_by_wavelength
+    )
+    backward_scattering_coefficients: np.ndarray = (
+        cloud_extinction_by_wavelength
+        * scattering_fraction_by_wavelength
+        * backward_fraction_by_wavelength
+    )
+
+    return (
+        forward_scattering_coefficients,
+        backward_scattering_coefficients,
+        absorption_coefficients,
+    )
+
+
 def calculate_cloud_mixing_ratios_by_layer(
     log10_uniform_cloud_mixing_ratio: LogMixingRatioValue,
     cloud_top_log10_pressure: float,
