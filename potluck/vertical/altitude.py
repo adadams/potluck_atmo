@@ -3,24 +3,27 @@ from collections.abc import KeysView
 import jax
 import numpy as np
 import xarray as xr
+from jax import Array
 from jax import numpy as jnp
+from jaxtyping import Float
 
-from potluck.basic_types import PressureDimension
+from potluck.basic_types import DataArrayWithDimensions, PressureDimension
 from potluck.constants_and_conversions import (
     BOLTZMANN_CONSTANT_IN_CGS,
     GRAVITATIONAL_CONSTANT_IN_CGS,
 )
 from potluck.xarray_functional_wrappers import (
     Dimensionalize,
-    XarrayStructure,
     set_result_name_and_units,
 )
 
 
-def convert_coordinate_by_level_to_by_layer(coordinate: xr.DataArray) -> xr.DataArray:
-    # This assumes the levels are evenly spaced in log pressure, hence the geometric mean.
+def convert_coordinate_by_level_to_by_layer(
+    coordinate: DataArrayWithDimensions[" pressure"],
+) -> DataArrayWithDimensions[" pressure"]:
+    # TODO: check comment. This assumes the levels are evenly spaced in log pressure, hence the geometric mean.
 
-    midlayer_values: np.ndarray = np.sqrt(
+    midlayer_values: Float[np.ndarray, " layer"] = np.sqrt(
         coordinate.to_numpy()[1:] * coordinate.to_numpy()[:-1]
     )
 
@@ -30,15 +33,6 @@ def convert_coordinate_by_level_to_by_layer(coordinate: xr.DataArray) -> xr.Data
         name=coordinate.name,
         attrs=coordinate.attrs,
     )
-
-
-def convert_data_by_level_to_by_layer(
-    xarray_structure: XarrayStructure, coordinate_name: str = "pressure"
-) -> XarrayStructure:
-    if coordinate_name not in xarray_structure.coords:
-        raise ValueError(f"Dataset must have {coordinate_name} as a coordinate.")
-
-    return NotImplementedError
 
 
 def convert_dataarray_by_pressure_levels_to_pressure_layers(
@@ -51,8 +45,8 @@ def convert_dataarray_by_pressure_levels_to_pressure_layers(
             print("Dataarray does not have pressure as a coordinate.")
             return dataarray
 
-    midlayer_pressures: xr.DataArray = convert_coordinate_by_level_to_by_layer(
-        dataarray.pressure
+    midlayer_pressures: DataArrayWithDimensions[" pressure"] = (
+        convert_coordinate_by_level_to_by_layer(dataarray.pressure)
     )
 
     dataarray_by_layer: xr.DataArray = dataarray.interp(
@@ -82,8 +76,8 @@ def convert_dataset_by_pressure_levels_to_pressure_layers(
         for variable_name in variable_names
     }
 
-    midlayer_pressures: xr.DataArray = convert_coordinate_by_level_to_by_layer(
-        dataset.pressure
+    midlayer_pressures: DataArrayWithDimensions[" pressure"] = (
+        convert_coordinate_by_level_to_by_layer(dataset.pressure)
     )
 
     dataset_interpolated_to_layers: xr.Dataset = dataset.interp(
@@ -94,8 +88,8 @@ def convert_dataset_by_pressure_levels_to_pressure_layers(
 
 
 def calculate_change_across_pressure_layer(dataarray: xr.DataArray) -> xr.DataArray:
-    midlayer_pressures: xr.DataArray = convert_coordinate_by_level_to_by_layer(
-        dataarray.pressure
+    midlayer_pressures: DataArrayWithDimensions[" pressure"] = (
+        convert_coordinate_by_level_to_by_layer(dataarray.pressure)
     )
 
     delta_dataarray: xr.DataArray = (
@@ -117,12 +111,14 @@ def convert_datatree_by_pressure_levels_to_pressure_layers(
 
 @set_result_name_and_units(result_names="path_length", units="cm")
 def altitudes_by_level_to_path_lengths(
-    altitudes_by_level: xr.DataArray,
-) -> xr.DataArray:
+    altitudes_by_level: DataArrayWithDimensions[" pressure"],
+) -> DataArrayWithDimensions[" pressure"]:
     return -calculate_change_across_pressure_layer(altitudes_by_level)
 
 
-def altitudes_by_level_to_by_layer(altitudes_by_level: xr.DataArray) -> xr.DataArray:
+def altitudes_by_level_to_by_layer(
+    altitudes_by_level: DataArrayWithDimensions[" pressure"],
+) -> DataArrayWithDimensions[" pressure"]:
     return convert_dataarray_by_pressure_levels_to_pressure_layers(altitudes_by_level)
 
 
@@ -139,12 +135,12 @@ def altitudes_by_level_to_by_layer(altitudes_by_level: xr.DataArray) -> xr.DataA
 )
 @jax.jit
 def calculate_altitude_profile(
-    log_pressures_in_cgs: np.ndarray[np.float64],
-    temperatures_in_K: np.ndarray[np.float64],
-    mean_molecular_weights_in_g: np.ndarray[np.float64],
+    log_pressures_in_cgs: Float[Array, " level"],
+    temperatures_in_K: Float[Array, " level"],
+    mean_molecular_weights_in_g: Float[Array, " level"],
     planet_radius_in_cm: float,
     planet_mass_in_g: float,
-) -> np.ndarray[np.float64]:
+) -> Float[Array, " level"]:
     def body(carry, x):
         altitude = carry
         log10_pressure_difference = (
@@ -183,20 +179,20 @@ def calculate_altitude_profile(
     result_dimensions=((PressureDimension,),),
 )
 def calculate_altitude_profile_numpy(
-    log_pressures_in_cgs: np.ndarray[np.float64],
-    temperatures_in_K: np.ndarray[np.float64],
-    mean_molecular_weights_in_g: np.ndarray[np.float64],
+    log_pressures_in_cgs: Float[np.ndarray, " level"],
+    temperatures_in_K: Float[np.ndarray, " level"],
+    mean_molecular_weights_in_g: Float[np.ndarray, " level"],
     planet_radius_in_cm: float,
     planet_mass_in_g: float,
-) -> np.ndarray[np.float64]:
-    log10_pressure_differences: np.ndarray[np.float64] = (
+) -> Float[np.ndarray, " level"]:
+    log10_pressure_differences: Float[np.ndarray, " level-1"] = (
         log_pressures_in_cgs[1:] - log_pressures_in_cgs[:-1]
     )
-    log_pressure_differences: np.ndarray[np.float64] = (
+    log_pressure_differences: Float[np.ndarray, " level-1"] = (
         np.log(10) * log10_pressure_differences
     )
 
-    altitudes: np.ndarray[np.float64] = np.empty_like(log_pressures_in_cgs)
+    altitudes: Float[np.ndarray, " level"] = np.empty_like(log_pressures_in_cgs)
     altitudes[-1] = 0
 
     for i, (
@@ -230,6 +226,6 @@ def calculate_altitude_profile_numpy(
 
 
 def impose_upper_limit_on_altitude(
-    altitudes: np.ndarray[np.float64], upper_altitude_limit: float
-):
+    altitudes: Float[np.ndarray, " level"], upper_altitude_limit: float
+) -> Float[np.ndarray, " level"]:
     return np.clip(altitudes, a_max=upper_altitude_limit)

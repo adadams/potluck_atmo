@@ -1,30 +1,34 @@
 from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, Final, Optional, TypeAlias
+from typing import Any, Final, TypeAlias
 
 import msgspec
 import numpy as np
 import xarray as xr
 from jax import numpy as jnp
+from jaxtyping import Float
 from pint import UnitRegistry
+from xarray.core.groupby import DataArrayGroupBy
 
 from potluck.basic_types import (
+    DataArrayWithDimensions,
+    DatasetWithDimensions,
     LogPressureValue,
     NonnegativeValue,
     NormalizedValue,
     PositiveValue,
     PressureDimension,
 )
-from potluck.calculate_RT import (
+from potluck.radiative_transfer.calculate_RT import (
     calculate_observed_fluxes_with_constant_number_density_clouds_via_two_stream,
 )
-from potluck.compile_crosssection_data import curate_gas_crosssection_catalog
+from potluck.opacities.compile_crosssection_data import curate_gas_crosssection_catalog
 from potluck.constants_and_conversions import AMU_IN_GRAMS
-from potluck.density import calculate_mass_from_radius_and_surface_gravity
+from potluck.vertical.density import calculate_mass_from_radius_and_surface_gravity
 from potluck.material.absorbing.Hminus_functions import (
     calculate_h_minus_mixing_ratios,
+    calculate_h_minus_opacity_factors,
     compile_anionic_opacity_crosssections,
-    compute_h_minus_opacity_factors,
 )
 from potluck.material.clouds.cloud_metrics import (
     convert_cloud_remaining_fraction_to_thickness,
@@ -69,12 +73,12 @@ ureg: UnitRegistry = UnitRegistry(system=DEFAULT_UNITS_SYSTEM)
 ureg.load_definitions(str(project_directory / "additional_units.txt"))
 
 
-FundamentalParameters: TypeAlias = xr.Dataset
-PressureProfile: TypeAlias = xr.Dataset
-TemperatureProfile: TypeAlias = xr.Dataset
-GasChemistryProfile: TypeAlias = xr.Dataset
-CloudChemistryProfile: TypeAlias = xr.Dataset
-CloudPrescribedProfile: TypeAlias = xr.Dataset
+FundamentalParameters: TypeAlias = DatasetWithDimensions[""]
+PressureProfile: TypeAlias = DatasetWithDimensions[" pressure"]
+TemperatureProfile: TypeAlias = DataArrayWithDimensions[" pressure"]
+GasChemistryProfile: TypeAlias = DatasetWithDimensions[" pressure"]
+CloudChemistryProfile: TypeAlias = DatasetWithDimensions[" pressure"]
+CloudPrescribedProfile: TypeAlias = DatasetWithDimensions[" pressure"]
 
 
 class DefaultFundamentalParameterInputs(msgspec.Struct):
@@ -82,7 +86,7 @@ class DefaultFundamentalParameterInputs(msgspec.Struct):
     radius_units: str
     log10_planet_gravity: float
     gravity_units: str
-    additional_attributes: Optional[AttrsType] = msgspec.field(default_factory=dict)
+    additional_attributes: AttrsType | None = msgspec.field(default_factory=dict)
 
 
 def build_default_fundamental_parameters(
@@ -103,18 +107,18 @@ def build_default_fundamental_parameters(
         else {}
     )
 
-    planet_radius_in_cm_as_xarray: xr.DataArray = xr.DataArray(
+    planet_radius_in_cm_as_xarray: DataArrayWithDimensions[""] = xr.DataArray(
         data=planet_radius_in_cm,
         dims=set_dimensionless_quantity(),
         attrs={"units": "cm"},
     )
-    planet_gravity_in_cgs_as_xarray: xr.DataArray = xr.DataArray(
+    planet_gravity_in_cgs_as_xarray: DataArrayWithDimensions[""] = xr.DataArray(
         data=planet_gravity_in_cgs,
         dims=set_dimensionless_quantity(),
         attrs={"units": "cm/s^2"},
     )
 
-    fundamental_parameter_dataset: xr.Dataset = xr.Dataset(
+    fundamental_parameter_dataset: DatasetWithDimensions[""] = xr.Dataset(
         data_vars={
             "planet_radius": planet_radius_in_cm_as_xarray,
             "planet_gravity": planet_gravity_in_cgs_as_xarray,
@@ -131,25 +135,27 @@ class EvenlyLogSpacedPressureProfileInputs(msgspec.Struct):
     deepest_log10_pressure: float
     units: str
     number_of_levels: int
-    additional_attributes: Optional[AttrsType] = msgspec.field(default_factory=dict)
+    additional_attributes: AttrsType | None = msgspec.field(default_factory=dict)
 
 
 def build_pressure_profile_from_log_pressures(
     pressure_profile_inputs: EvenlyLogSpacedPressureProfileInputs,
 ) -> PressureProfile:
-    log_pressures_by_level: np.ndarray = np.linspace(
+    log_pressures_by_level: Float[np.ndarray, " level"] = np.linspace(
         pressure_profile_inputs.shallowest_log10_pressure,
         pressure_profile_inputs.deepest_log10_pressure,
         pressure_profile_inputs.number_of_levels,
     )
 
-    pressures_by_level: np.ndarray = 10**log_pressures_by_level
+    pressures_by_level: Float[np.ndarray, " level"] = 10**log_pressures_by_level
 
-    pressures_by_level_in_cgs: np.ndarray = (
+    pressures_by_level_in_cgs: Float[np.ndarray, " level"] = (
         pressures_by_level * ureg(pressure_profile_inputs.units).to("barye").magnitude
     )
 
-    log_pressures_by_level_in_cgs: np.ndarray = np.log10(pressures_by_level_in_cgs)
+    log_pressures_by_level_in_cgs: Float[np.ndarray, " level"] = np.log10(
+        pressures_by_level_in_cgs
+    )
 
     additional_attributes: dict[str, Any] = (
         pressure_profile_inputs.additional_attributes
@@ -157,22 +163,24 @@ def build_pressure_profile_from_log_pressures(
         else {}
     )
 
-    pressures_by_level_as_xarray: xr.DataArray = xr.DataArray(
+    pressures_by_level_as_xarray: DataArrayWithDimensions[" pressure"] = xr.DataArray(
         name="pressure",
         data=jnp.array(pressures_by_level_in_cgs),
         dims=("pressure",),
         attrs={"units": "barye"},
     )
 
-    log_pressures_by_level_as_xarray: xr.DataArray = xr.DataArray(
-        name="log10_pressure",
-        data=jnp.array(log_pressures_by_level_in_cgs),
-        dims=("pressure",),
-        coords={"pressure": pressures_by_level_as_xarray},
-        attrs={"units": "log10(barye)"},
+    log_pressures_by_level_as_xarray: DataArrayWithDimensions[" pressure"] = (
+        xr.DataArray(
+            name="log10_pressure",
+            data=jnp.array(log_pressures_by_level_in_cgs),
+            dims=("pressure",),
+            coords={"pressure": pressures_by_level_as_xarray},
+            attrs={"units": "log10(barye)"},
+        )
     )
 
-    pressure_profile_dataset: xr.Dataset = xr.Dataset(
+    pressure_profile_dataset: DatasetWithDimensions[" pressure"] = xr.Dataset(
         data_vars={"log_pressures_by_level": log_pressures_by_level_as_xarray},
         coords={"pressure": pressures_by_level_as_xarray},
         attrs=additional_attributes,
@@ -183,8 +191,8 @@ def build_pressure_profile_from_log_pressures(
 
 class UniformGasChemistryInputs(msgspec.Struct):
     uniform_log_mixing_ratios: UniformLogMixingRatios
-    filler_species: Optional[str] = None
-    additional_attributes: Optional[AttrsType] = msgspec.field(default_factory=dict)
+    filler_species: str | None = None
+    additional_attributes: AttrsType | None = msgspec.field(default_factory=dict)
 
 
 def build_uniform_gas_chemistry(
@@ -197,7 +205,7 @@ def build_uniform_gas_chemistry(
 
     number_of_pressure_levels: int = len(pressure_profile.pressure)
 
-    uniform_mixing_ratios_by_level: dict[str, np.ndarray[np.float64]] = (
+    uniform_mixing_ratios_by_level: dict[str, Float[np.ndarray, " level"]] = (
         generate_uniform_mixing_ratios(
             uniform_log_abundances=log_mixing_ratios,
             number_of_pressure_levels=number_of_pressure_levels,
@@ -211,7 +219,7 @@ def build_uniform_gas_chemistry(
         else {}
     )
 
-    mixing_ratios_by_level_as_xarray: xr.Dataset = xr.Dataset(
+    mixing_ratios_by_level_as_xarray: DatasetWithDimensions[" pressure"] = xr.Dataset(
         data_vars={
             mixing_ratio_name: xr.DataArray(
                 data=uniform_mixing_ratio_by_level,
@@ -302,7 +310,7 @@ def create_constant_number_density_cloud_inputs_from_samples(
 
 
 def calculate_constant_number_density_cloud_opacity_at_reference_wavelength(
-    log10_pressures_by_level: xr.DataArray,
+    log10_pressures_by_level: DataArrayWithDimensions[" pressure"],
     constant_number_density_slab_cloud_inputs: ConstantNumberDensitySlabCloudInputs,
 ) -> xr.DataArray:
     cloud_top_pressure: NonnegativeValue = (
@@ -318,7 +326,7 @@ def calculate_constant_number_density_cloud_opacity_at_reference_wavelength(
         constant_number_density_slab_cloud_inputs.cloud_opacity_per_pressure_decade
     )
 
-    cloudy_pressures: xr.DataArray = 10 ** (
+    cloudy_pressures: DataArrayWithDimensions[" pressure"] = 10 ** (
         log10_pressures_by_level.where(
             (
                 log10_pressures_by_level
@@ -328,7 +336,9 @@ def calculate_constant_number_density_cloud_opacity_at_reference_wavelength(
         )
     )
 
-    cloud_optical_depth_at_reference_wavelength: xr.DataArray = (
+    cloud_optical_depth_at_reference_wavelength: DataArrayWithDimensions[
+        " pressure"
+    ] = (
         (
             cloud_opacity_per_pressure_decade
             * np.log(cloudy_pressures / cloud_top_pressure)
@@ -364,7 +374,7 @@ def build_constant_number_density_cloud_profiles(
         else multiple_constant_number_density_slab_cloud_inputs
     )
 
-    cloud_mixing_ratios_by_level: xr.Dataset = xr.Dataset(
+    cloud_mixing_ratios_by_level: DatasetWithDimensions[" pressure"] = xr.Dataset(
         data_vars={
             cloud_layer_name: calculate_constant_number_density_cloud_opacity_at_reference_wavelength(
                 log10_pressures_by_level=pressure_profile.log_pressures_by_level,
@@ -396,28 +406,28 @@ def build_temperature_profile(
         )(temperature_model),
     )
 
-    temperatures_by_level_as_xarray: xr.DataArray = temperature_model_for_xarray(
-        pressure_profile.log_pressures_by_level
+    temperatures_by_level_as_xarray: DataArrayWithDimensions[" pressure"] = (
+        temperature_model_for_xarray(pressure_profile.log_pressures_by_level)
     )
 
     return temperatures_by_level_as_xarray
 
 
 def compile_vertical_structure_with_constant_number_density_clouds(
-    fundamental_parameters: xr.Dataset,
-    pressure_profile: xr.Dataset,
-    temperature_profile: xr.DataArray,
-    gas_chemistry: xr.Dataset,
-    cloud_profile: xr.Dataset,
-    additional_attributes: Optional[AttrsType] = None,
+    fundamental_parameters: DatasetWithDimensions[""],
+    pressure_profile: DatasetWithDimensions[" pressure"],
+    temperature_profile: DataArrayWithDimensions[" pressure"],
+    gas_chemistry: DatasetWithDimensions[" pressure"],
+    cloud_profile: MultipleConstantNumberDensitySlabCloudInputs,
+    additional_attributes: AttrsType | None = None,
 ) -> xr.DataTree:
     planet_mass_in_g: float = calculate_mass_from_radius_and_surface_gravity(
         fundamental_parameters.planet_radius,
         fundamental_parameters.planet_gravity,
     )
 
-    total_number_density: np.ndarray[np.float64] = calculate_total_number_density(
-        pressure_profile.pressure, temperature_profile
+    total_number_density: DataArrayWithDimensions[" pressure"] = (
+        calculate_total_number_density(pressure_profile.pressure, temperature_profile)
     )
 
     if "h2" in gas_chemistry.data_vars:
@@ -433,36 +443,40 @@ def compile_vertical_structure_with_constant_number_density_clouds(
             "h2 or h2he are currently the only filler species implemented for H minus opacities."
         )
 
-    hminus_mixing_ratios_by_level: xr.Dataset = calculate_h_minus_mixing_ratios(
-        gas_chemistry,
-        temperature_profile,
-        total_number_density,
-        h2_filler_species,
-        h2_filler_fraction,
+    hminus_mixing_ratios_by_level: DatasetWithDimensions[" pressure"] = (
+        calculate_h_minus_mixing_ratios(
+            gas_chemistry,
+            temperature_profile,
+            total_number_density,
+            h2_filler_species,
+            h2_filler_fraction,
+        )
     )
 
-    gas_chemistry_with_non_reference_table_species: xr.Dataset = xr.merge(
-        [gas_chemistry, hminus_mixing_ratios_by_level]
-    )
+    gas_chemistry_with_non_reference_table_species: DatasetWithDimensions[
+        " pressure"
+    ] = xr.merge([gas_chemistry, hminus_mixing_ratios_by_level])
 
     mean_molecular_weight_in_g: float = (
         calculate_mean_molecular_weight(gas_chemistry_with_non_reference_table_species)
         * AMU_IN_GRAMS
     )
 
-    altitudes_by_level_in_cm: xr.DataArray = calculate_altitude_profile(
-        pressure_profile.log_pressures_by_level,
-        temperature_profile,
-        mean_molecular_weight_in_g,
-        fundamental_parameters.planet_radius,
-        planet_mass_in_g,
-    ).assign_coords(pressure=pressure_profile.pressure)
+    altitudes_by_level_in_cm: DataArrayWithDimensions[" pressure"] = (
+        calculate_altitude_profile(
+            pressure_profile.log_pressures_by_level,
+            temperature_profile,
+            mean_molecular_weight_in_g,
+            fundamental_parameters.planet_radius,
+            planet_mass_in_g,
+        ).assign_coords(pressure=pressure_profile.pressure)
+    )
 
     additional_attributes: AttrsType = (
         additional_attributes if additional_attributes is not None else {}
     )
 
-    vertical_structure_by_level: xr.Dataset = xr.Dataset(
+    vertical_structure_by_level: DatasetWithDimensions[" pressure"] = xr.Dataset(
         data_vars={
             "planet_radius": fundamental_parameters.planet_radius,
             "planet_gravity": fundamental_parameters.planet_gravity,
@@ -480,13 +494,15 @@ def compile_vertical_structure_with_constant_number_density_clouds(
         name="vertical_structure", dataset=vertical_structure_by_level
     )
 
-    mixing_ratios_by_level: xr.Dataset = gas_chemistry_with_non_reference_table_species
+    mixing_ratios_by_level: DatasetWithDimensions[" pressure"] = (
+        gas_chemistry_with_non_reference_table_species
+    )
 
     mixing_ratios_by_level_node: xr.DataTree = xr.DataTree(
         name="mixing_ratios", dataset=mixing_ratios_by_level
     )
 
-    cloud_reference_optical_depths_by_level: xr.Dataset = (
+    cloud_reference_optical_depths_by_level: DatasetWithDimensions[" pressure"] = (
         build_constant_number_density_cloud_profiles(
             multiple_constant_number_density_slab_cloud_inputs=cloud_profile,
             pressure_profile=pressure_profile,
@@ -521,9 +537,9 @@ def compile_vertical_structure_with_constant_number_density_clouds(
 
     if species_with_discrete_boundaries:
         for species in species_with_discrete_boundaries:
-            species_mixing_ratios: xr.DataArray = atmospheric_structure_by_layer[
-                "gas_mixing_ratios"
-            ][species]
+            species_mixing_ratios: DataArrayWithDimensions[" pressure"] = (
+                atmospheric_structure_by_layer["gas_mixing_ratios"][species]
+            )
 
             species_boundary_log_pressure: float = species_mixing_ratios.attrs[
                 "boundary_log_pressure"
@@ -535,9 +551,11 @@ def compile_vertical_structure_with_constant_number_density_clouds(
                 "deep_log_mixing_ratio"
             ]
 
-            species_mixing_ratio_values: np.ndarray = species_mixing_ratios.values
+            species_mixing_ratio_values: Float[np.ndarray, " layer"] = (
+                species_mixing_ratios.values
+            )
 
-            species_mixing_ratio_values: np.ndarray = (
+            species_mixing_ratio_values: Float[np.ndarray, " layer"] = (
                 convert_two_level_mixing_ratios_by_species_from_levels_to_layers(
                     species_mixing_ratio_values,
                     species_shallow_log_mixing_ratio,
@@ -547,7 +565,7 @@ def compile_vertical_structure_with_constant_number_density_clouds(
                 )
             )
 
-    gas_number_densities_by_layer: xr.Dataset = xr.apply_ufunc(
+    gas_number_densities_by_layer: DatasetWithDimensions[" pressure"] = xr.apply_ufunc(
         mixing_ratios_to_number_densities_by_species,
         atmospheric_structure_by_layer["gas_mixing_ratios"],
         atmospheric_structure_by_layer["vertical_structure"].pressures_by_layer,
@@ -605,8 +623,8 @@ def compile_vertical_structure_with_constant_number_density_clouds(
         }
     )
 
-    path_lengths_by_layer_in_cm: xr.DataArray = altitudes_by_level_to_path_lengths(
-        altitudes_by_level_in_cm
+    path_lengths_by_layer_in_cm: DataArrayWithDimensions[" pressure"] = (
+        altitudes_by_level_to_path_lengths(altitudes_by_level_in_cm)
     )
 
     atmospheric_structure_by_layer["vertical_structure"] = (
@@ -628,16 +646,16 @@ class DefaultObservableInputs(msgspec.Struct):
 def build_observable_inputs_by_spectral_groups(
     observable_inputs: DefaultObservableInputs,
     spectral_groups: xr.DataArray,
-    additional_attributes: Optional[AttrsType] = None,
+    additional_attributes: AttrsType | None = None,
 ) -> xr.Dataset:
-    distance_to_system_in_cm_as_xarray: xr.DataArray = xr.DataArray(
+    distance_to_system_in_cm_as_xarray: DataArrayWithDimensions[""] = xr.DataArray(
         data=observable_inputs.distance_to_system,
         dims=set_dimensionless_quantity(),
         attrs={"units": observable_inputs.distance_units},
         name="distance_to_system",
     )
 
-    stellar_radius_in_cm_as_xarray: xr.DataArray = xr.DataArray(
+    stellar_radius_in_cm_as_xarray: DataArrayWithDimensions[""] = xr.DataArray(
         data=observable_inputs.stellar_radius,
         dims=set_dimensionless_quantity(),
         attrs={"units": observable_inputs.radius_units},
@@ -671,12 +689,12 @@ def build_observable_inputs_by_spectral_groups(
 
 def build_forward_model(
     atmospheric_structure_by_layer: xr.DataTree,
-    temperature_profile: xr.DataArray,
+    temperature_profile: DataArrayWithDimensions[" pressure"],
     crosssection_catalog: xr.Dataset,
     observable_inputs: xr.Dataset,
     crosssection_catalog_ready_to_use: bool = False,
-    filler_species: Optional[str] = "h2he",
-    h2_filler_fraction: Optional[float] = 0.83,
+    filler_species: str | None = "h2he",
+    h2_filler_fraction: float | None = 0.83,
 ) -> xr.DataTree:
     observable_parameter_node: xr.DataTree = xr.DataTree(
         name="observable_parameters", dataset=observable_inputs
@@ -686,41 +704,47 @@ def build_forward_model(
         crosssection_catalog, {"wavelength": "cm", "pressure": "barye"}
     )
 
+    pressures_by_layer: DataArrayWithDimensions[" pressure"] = (
+        atmospheric_structure_by_layer.vertical_structure.pressures_by_layer
+    )
+
+    temperatures_by_layer: DataArrayWithDimensions[" pressure"] = (
+        atmospheric_structure_by_layer.vertical_structure.temperatures_by_layer
+    )
+
     if crosssection_catalog_ready_to_use:
-        crosssection_catalog_interpolated_to_model: xr.Dataset = (
-            crosssection_catalog_with_wavelengths_in_cm
-        )
+        crosssection_catalog_interpolated_to_model: DatasetWithDimensions[
+            "wavelength pressure"
+        ] = crosssection_catalog_with_wavelengths_in_cm
 
     else:
-        pressures_by_layer: xr.DataArray = (
-            atmospheric_structure_by_layer.vertical_structure.pressures_by_layer
-        )
-
-        temperatures_by_layer: xr.DataArray = (
-            atmospheric_structure_by_layer.vertical_structure.temperatures_by_layer
-        )
-
         species_present_in_model: Iterable[str] = (
             atmospheric_structure_by_layer.gas_number_densities.data_vars.keys()
         )
 
-        crosssection_catalog_interpolated_to_model: xr.Dataset = (
-            curate_gas_crosssection_catalog(
-                crosssection_catalog=crosssection_catalog_with_wavelengths_in_cm,
-                temperatures_by_layer=temperatures_by_layer,
-                pressures_by_layer=pressures_by_layer,
-                species_present_in_model=species_present_in_model,
-            )
+        crosssection_catalog_interpolated_to_model: DatasetWithDimensions[
+            "wavelength pressure"
+        ] = curate_gas_crosssection_catalog(
+            crosssection_catalog=crosssection_catalog_with_wavelengths_in_cm,
+            temperatures_by_layer=temperatures_by_layer,
+            pressures_by_layer=pressures_by_layer,
+            species_present_in_model=species_present_in_model,
         )
 
     if "hminus_number_densities" in atmospheric_structure_by_layer:
-        h_minus_opacity_factors: xr.Dataset = compute_h_minus_opacity_factors(
-            atmospheric_structure_by_layer["hminus_number_densities"].to_dataset(),
-            atmospheric_structure_by_layer["gas_number_densities"].get(filler_species),
-            h2_filler_fraction,
+        h_minus_opacity_factors: DatasetWithDimensions[" pressure"] = (
+            calculate_h_minus_opacity_factors(
+                atmospheric_structure_by_layer["hminus_number_densities"].to_dataset(),
+                atmospheric_structure_by_layer["gas_number_densities"].get(
+                    filler_species
+                ),
+                h2_filler_fraction,
+            )
         )
 
-        h_minus_opacity_crosssections: xr.Dataset = (
+        h_minus_opacity_crosssections: DataArrayWithDimensions[
+            "pressure wavelength"
+        ] = (
             compile_anionic_opacity_crosssections(
                 h_minus_opacity_factors,
                 temperatures_by_layer,
@@ -766,48 +790,54 @@ def compile_crosssection_catalog_for_forward_model(
     crosssection_catalog: xr.Dataset,
     atmospheric_structure_by_layer: xr.DataTree,
     crosssection_catalog_ready_to_use: bool = False,
-    filler_species: Optional[str] = "h2he",
-    h2_filler_fraction: Optional[float] = 0.83,
+    filler_species: str | None = "h2he",
+    h2_filler_fraction: float | None = 0.83,
 ) -> xr.DataTree:
     crosssection_catalog_with_wavelengths_in_cm = convert_units(
         crosssection_catalog, {"wavelength": "cm", "pressure": "barye"}
     )
 
+    pressures_by_layer: DataArrayWithDimensions[" pressure"] = (
+        atmospheric_structure_by_layer.vertical_structure.pressures_by_layer
+    )
+
+    temperatures_by_layer: DataArrayWithDimensions[" pressure"] = (
+        atmospheric_structure_by_layer.vertical_structure.temperatures_by_layer
+    )
+
     if crosssection_catalog_ready_to_use:
-        crosssection_catalog_interpolated_to_model: xr.Dataset = (
-            crosssection_catalog_with_wavelengths_in_cm
-        )
+        crosssection_catalog_interpolated_to_model: DatasetWithDimensions[
+            "wavelength pressure"
+        ] = crosssection_catalog_with_wavelengths_in_cm
 
     else:
-        pressures_by_layer: xr.DataArray = (
-            atmospheric_structure_by_layer.vertical_structure.pressures_by_layer
-        )
-
-        temperatures_by_layer: xr.DataArray = (
-            atmospheric_structure_by_layer.vertical_structure.temperatures_by_layer
-        )
-
         species_present_in_model: Iterable[str] = (
             atmospheric_structure_by_layer.gas_number_densities.data_vars.keys()
         )
 
-        crosssection_catalog_interpolated_to_model: xr.Dataset = (
-            curate_gas_crosssection_catalog(
-                crosssection_catalog=crosssection_catalog_with_wavelengths_in_cm,
-                temperatures_by_layer=temperatures_by_layer,
-                pressures_by_layer=pressures_by_layer,
-                species_present_in_model=species_present_in_model,
-            )
+        crosssection_catalog_interpolated_to_model: DatasetWithDimensions[
+            "wavelength pressure"
+        ] = curate_gas_crosssection_catalog(
+            crosssection_catalog=crosssection_catalog_with_wavelengths_in_cm,
+            temperatures_by_layer=temperatures_by_layer,
+            pressures_by_layer=pressures_by_layer,
+            species_present_in_model=species_present_in_model,
         )
 
     if "hminus_number_densities" in atmospheric_structure_by_layer:
-        h_minus_opacity_factors: xr.Dataset = compute_h_minus_opacity_factors(
-            atmospheric_structure_by_layer["hminus_number_densities"].to_dataset(),
-            atmospheric_structure_by_layer["gas_number_densities"].get(filler_species),
-            h2_filler_fraction,
+        h_minus_opacity_factors: DatasetWithDimensions[" pressure"] = (
+            calculate_h_minus_opacity_factors(
+                atmospheric_structure_by_layer["hminus_number_densities"].to_dataset(),
+                atmospheric_structure_by_layer["gas_number_densities"].get(
+                    filler_species
+                ),
+                h2_filler_fraction,
+            )
         )
 
-        h_minus_opacity_crosssections: xr.Dataset = (
+        h_minus_opacity_crosssections: DataArrayWithDimensions[
+            "pressure wavelength"
+        ] = (
             compile_anionic_opacity_crosssections(
                 h_minus_opacity_factors,
                 temperatures_by_layer,
@@ -830,41 +860,49 @@ def compile_crosssection_catalog_for_forward_model(
 
 
 def calculate_constant_number_density_cloudy_emission_model_with_spectral_groups(
-    forward_model_inputs: xr.DataTree, resampling_fwhm_fraction: float
-) -> xr.DataArray:
-    emission_fluxes = calculate_observed_fluxes_with_constant_number_density_clouds_via_two_stream(
-        forward_model_inputs=forward_model_inputs
+    forward_model_inputs: xr.DataTree, resampling_FWHM_fraction: float
+) -> DataArrayWithDimensions[" wavelength"]:
+    emission_fluxes: DataArrayWithDimensions[" wavelength"] = (
+        calculate_observed_fluxes_with_constant_number_density_clouds_via_two_stream(
+            forward_model_inputs=forward_model_inputs
+        )
     )
 
     observable_parameters: xr.Dataset = forward_model_inputs[
         "observable_parameters"
     ].to_dataset()
 
-    reference_model_wavelengths: xr.DataArray = (
+    reference_model_wavelengths: DataArrayGroupBy = (
         observable_parameters.wavelength.groupby("spectral_group")
     )
 
-    emission_fluxes_cut_to_data: xr.DataArray = emission_fluxes.sel(
-        wavelength=slice(
-            observable_parameters.wavelength.min() - 1e-4,
-            observable_parameters.wavelength.max() + 1e-4,
+    emission_fluxes_cut_to_data: DataArrayWithDimensions[" wavelength"] = (
+        emission_fluxes.sel(
+            wavelength=slice(
+                observable_parameters.wavelength.min() - 1e-4,
+                observable_parameters.wavelength.max() + 1e-4,
+            )
         )
     )
 
     def resample_spectrum_per_group(
-        spectral_group_wavelengths: xr.DataArray,
-        model_wavelengths: xr.DataArray = emission_fluxes_cut_to_data.wavelength,
-        model_fluxes: xr.DataArray = emission_fluxes_cut_to_data,
-        resampling_fwhm_fraction: float = resampling_fwhm_fraction,
-    ) -> xr.DataArray:
+        spectral_group_wavelengths: DataArrayWithDimensions[" wavelength"],
+        model_wavelengths: DataArrayWithDimensions[
+            " wavelength"
+        ] = emission_fluxes_cut_to_data.wavelength,
+        model_fluxes: DataArrayWithDimensions[
+            " wavelength"
+        ] = emission_fluxes_cut_to_data,
+        resampling_FWHM_fraction: float = resampling_FWHM_fraction,
+    ) -> DataArrayWithDimensions[" wavelength"]:
         return resample_spectral_quantity_to_new_wavelengths(
             spectral_group_wavelengths,
             model_wavelengths,
             model_fluxes,
-            fwhm=resampling_fwhm_fraction,
+            FWHM=resampling_FWHM_fraction,
         )
 
-    emission_fluxes_sampled_to_data: xr.DataArray = (
+    emission_fluxes_sampled_to_data: DataArrayWithDimensions[" wavelength"] = (
         (reference_model_wavelengths.map(resample_spectrum_per_group))
         .rename("resampled_emission_flux")
         .assign_attrs(**emission_fluxes.attrs)

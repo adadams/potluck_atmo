@@ -1,0 +1,44 @@
+# An opacity catalog assembled from per-species cross-section tables, read by
+# potluck.opacities.assemble_opacity_catalog:
+#   python -m potluck.opacities.assemble_opacity_catalog example_opacity_catalog_assembly.toml
+# Each source is a netCDF file with wavelength (microns), pressure (bar) and temperature
+# (K) coordinates and cross-sections in cm^2, as combine_transition_split_outputs
+# writes from pyROX. Relative paths are read from this file's directory.
+
+output_filepath = "example_opacities_R50k.nc"
+
+# Either a grid copied from an existing file ([reference_grid], optionally cut with
+# wavelength_range_in_microns), or a log-uniform one:
+[log_uniform_grid] # build_log_uniform_catalog_grid
+log10_pressure_range_in_bar = [-4.0, 2.0]
+number_of_pressures = 13
+temperature_range_in_K = [75.0, 4000.0]
+number_of_temperatures = 37
+wavelength_range_in_microns = [0.6, 5.5]
+resolving_power = 50000.0
+
+# Optional: start from every species of an existing catalog; species listed below
+# replace its versions.
+# base_catalog_filepath = "existing_catalog.nc"
+
+# The H2-H2 and H2-He collision-induced absorption per filler molecule.
+[filler_collision_induced_absorption] # calculate_H2_filler_collision_induced_absorption_crosssections
+reference_filepath = "H2_collision_induced_absorption_BoRi.nc"
+H2_volume_mixing_ratio = 0.83
+
+[[species]] # combine_species_components
+name = "h2o"
+components = [{ filepath = "h2o.nc" }]
+
+# Isotopologues combine as a weighted sum; these are terrestrial ratios (Lodders 2009).
+[[species]]
+name = "co"
+components = [
+    { filepath = "12co.nc", weight = 0.98889 },
+    { filepath = "13co.nc", weight = 0.01111 },
+]
+
+# A variable of a multi-species file, picked out with a selection.
+[[species]]
+name = "na"
+components = [{ filepath = "other_code_opacities.nc", variable_name = "crosssection", selection = { species = "Na" } }]

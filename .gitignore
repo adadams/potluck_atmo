@@ -32,10 +32,11 @@ old_stuff/
 
 potluck/material/clouds/*
 !potluck/material/clouds/cloud_metrics.py
+!potluck/material/clouds/cloud_metrics_jax.py
 potluck/material/gases/reference_data/*.nc
 
 potluck/check_xarray_files.py
-potluck/curate_pRT_molecular_crosssections.py
+potluck/opacities/curate_pRT_molecular_crosssections.py
 potluck/compare_nearly_isothermal_spectra.py
 potluck/compile_vertical_structure_for_Wills_model.py
 potluck/calculate_Wills_simplified_Ross458c_model.py
@@ -50,16 +51,45 @@ potluck/material/scattering/check_rayleigh_equation.py
 
 slurm-*.out
 compare_with_pRT/ross458c_setup.py
-potluck/curate_TauREX_molecular_crosssections.py
+potluck/opacities/curate_TauREX_molecular_crosssections.py
 potluck/temperature/compare_TP_models.py
 potluck/temperature/poseidon_piette_function.py
 examine_Na2S_optical_depths.py
 pyROX/
 compare_with_pRT/
 potluck/retrieval/export_intermediate_retrieval_results.py
-potluck/curate_TauREX_molecular_crosssections_for_Teff.py
+potluck/opacities/curate_TauREX_molecular_crosssections_for_Teff.py
 potluck/model_builders/look_at_bad_case.py
 potluck/model_builders/function_comparison_files/
 potluck/radiative_transfer/RT_Toon1989_jax_preoptimization.py
 potluck/radiative_transfer/RT_Toon1989_jax_newidea.py
 .vscode/settings.json
+
+# Clean-up 2026-10: archived vestigial files and local regression outputs.
+archive/
+scripts/regression_snapshots/
+potluck.egg-info/
+
+# Sphinx build output
+docs/sphinx/_build/
+
+# Local notes on the clean-up, style, function descriptions and comparisons (not committed).
+notes/
+
+# Local verification tools, kept out of commits.
+scripts/regression_snapshot.py
+scripts/check_shape_annotations.py
+
+# Notes for our own use, not public.
+AGENTS.md
+WHY_POTLUCK.md
+.claude/
+*.code-workspace
+
+# Case-specific setups, kept out of the public repository for now. Delete a line
+# here to publish that case.
+user/RISOTTO*
+docs/examples/HD106906b_*
+
+user/machines.toml
+scripts/migrate_case_specifications_2026-12-02.py

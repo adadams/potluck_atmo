@@ -1,7 +1,8 @@
 import numpy as np
 import xarray as xr
+from jaxtyping import Float
 
-from potluck.basic_types import WavelengthDimension
+from potluck.basic_types import DataArrayWithDimensions, WavelengthDimension
 from potluck.xarray_functional_wrappers import Dimensionalize
 
 
@@ -15,14 +16,14 @@ from potluck.xarray_functional_wrappers import Dimensionalize
     result_dimensions=((WavelengthDimension,),),
 )
 def inflate_errors_by_flux_scaling_by_instrument(
-    flux: np.ndarray,
-    flux_errors: np.ndarray,
+    data_fluxes: Float[np.ndarray, " wavelength"],
+    data_errors: Float[np.ndarray, " wavelength"],
     flux_scaled_error_inflation_factor: float,
     log10_constant_error_inflation_term: float,
-) -> np.ndarray:
-    inflated_flux_variances: np.ndarray = (
-        flux_errors**2
-        + (flux_scaled_error_inflation_factor * flux) ** 2
+) -> Float[np.ndarray, " wavelength"]:
+    inflated_flux_variances: Float[np.ndarray, " wavelength"] = (
+        data_errors**2
+        + (flux_scaled_error_inflation_factor * data_fluxes) ** 2
         + 10.0**log10_constant_error_inflation_term
     )
 
@@ -30,10 +31,10 @@ def inflate_errors_by_flux_scaling_by_instrument(
 
 
 def inflate_errors_by_flux_scaling(
-    data: xr.DataArray,
-    data_errors: xr.DataArray,
+    data_fluxes: DataArrayWithDimensions[" wavelength"],
+    data_errors: DataArrayWithDimensions[" wavelength"],
     error_inflation_factors_by_instrument: dict[str, float],
-) -> xr.DataArray:
+) -> DataArrayWithDimensions[" wavelength"]:
     for (
         instrument,
         error_inflation_factors,
@@ -45,10 +46,10 @@ def inflate_errors_by_flux_scaling(
             "log10_constant_error_inflation_term"
         ]
 
-        data_errors: xr.DataArray = xr.where(
-            data.instrument == instrument,
+        data_errors: DataArrayWithDimensions[" wavelength"] = xr.where(
+            data_fluxes.instrument == instrument,
             inflate_errors_by_flux_scaling_by_instrument(
-                data,
+                data_fluxes,
                 data_errors,
                 flux_scaled_error_inflation_factor,
                 log10_constant_error_inflation_term,

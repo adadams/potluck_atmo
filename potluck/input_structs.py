@@ -1,6 +1,9 @@
-from typing import NamedTuple, Protocol, TypeAlias
+from dataclasses import dataclass
+from typing import Protocol, TypeAlias
 
 import xarray as xr
+
+from potluck.basic_types import DataArrayWithDimensions, DatasetWithDimensions
 
 XarrayValue: TypeAlias = xr.DataArray  # storing a single value (0-D) as a DataArray
 
@@ -8,26 +11,28 @@ XarrayValue: TypeAlias = xr.DataArray  # storing a single value (0-D) as a DataA
 class VerticalModelDataset(Protocol):
     planet_radius_in_cm: XarrayValue
     planet_gravity_in_cgs: XarrayValue
-    pressures_by_level: xr.DataArray
-    log_pressures_by_level: xr.DataArray
-    temperatures_by_level: xr.DataArray
+    pressures_by_level: DataArrayWithDimensions[" pressure"]
+    log_pressures_by_level: DataArrayWithDimensions[" pressure"]
+    temperatures_by_level: DataArrayWithDimensions[" pressure"]
     mixing_ratios_by_level: xr.DataArray
 
 
-class UserVerticalModelInputs(NamedTuple):
+@dataclass(frozen=True)
+class UserVerticalModelInputs:
     planet_radius_in_cm: float
     planet_gravity_in_cgs: float
-    log_pressures_by_level: xr.DataArray
-    pressures_by_level: xr.DataArray
-    temperatures_by_level: xr.DataArray
+    log_pressures_by_level: DataArrayWithDimensions[" pressure"]
+    pressures_by_level: DataArrayWithDimensions[" pressure"]
+    temperatures_by_level: DataArrayWithDimensions[" pressure"]
     mixing_ratios_by_level: xr.DataArray
 
 
-class UserForwardModelInputs(NamedTuple):
+@dataclass(frozen=True)
+class UserForwardModelInputs:
     vertical_inputs: UserVerticalModelInputs
-    crosssection_catalog: xr.Dataset
-    output_wavelengths: xr.DataArray
-    path_lengths_by_layer: xr.DataArray
-    altitudes_by_layer: xr.DataArray
+    crosssection_catalog: DatasetWithDimensions["pressure temperature wavelength"]
+    output_wavelengths: DataArrayWithDimensions[" wavelength"]
+    path_lengths_by_layer: DataArrayWithDimensions[" pressure"]
+    altitudes_by_layer: DataArrayWithDimensions[" pressure"]
     distance_to_system_in_cm: float
     stellar_radius_in_cm: float

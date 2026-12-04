@@ -1,4 +1,5 @@
 import numpy as np
+from jaxtyping import Float
 
 from potluck.basic_types import PressureDimension, SpeciesDimension, WavelengthDimension
 from potluck.xarray_functional_wrappers import Dimensionalize, set_result_name_and_units
@@ -13,9 +14,9 @@ from potluck.xarray_functional_wrappers import Dimensionalize, set_result_name_a
     result_dimensions=((WavelengthDimension, PressureDimension, SpeciesDimension),),
 )
 def crosssections_to_attenuation_coefficients(
-    crosssections: np.ndarray[np.float64],
-    number_density: np.ndarray[np.float64],
-) -> np.ndarray[np.float64]:
+    crosssections: Float[np.ndarray, "wavelength layer species"],
+    number_density: Float[np.ndarray, "layer species"],
+) -> Float[np.ndarray, "wavelength layer species"]:
     return crosssections * number_density
 
 
@@ -28,9 +29,9 @@ def crosssections_to_attenuation_coefficients(
     result_dimensions=((WavelengthDimension, PressureDimension),),
 )
 def attenuation_coefficients_to_optical_depths(
-    attenuation_coefficients: np.ndarray[np.float64],
-    path_length: np.ndarray[np.float64],
-) -> np.ndarray[np.float64]:
+    attenuation_coefficients: Float[np.ndarray, "wavelength layer"],
+    path_length: Float[np.ndarray, " layer"],
+) -> Float[np.ndarray, "wavelength layer"]:
     return attenuation_coefficients * path_length
 
 
@@ -44,8 +45,8 @@ def attenuation_coefficients_to_optical_depths(
     result_dimensions=((WavelengthDimension, SpeciesDimension, PressureDimension),),
 )
 def crosssections_to_optical_depths(
-    crosssections: np.ndarray[np.float64],
-    number_density: np.ndarray[np.float64],
-    path_length: np.ndarray[np.float64],
-) -> np.ndarray[np.float64]:
+    crosssections: Float[np.ndarray, "wavelength species layer"],
+    number_density: Float[np.ndarray, "species layer"],
+    path_length: Float[np.ndarray, " layer"],
+) -> Float[np.ndarray, "wavelength species layer"]:
     return crosssections * number_density * path_length

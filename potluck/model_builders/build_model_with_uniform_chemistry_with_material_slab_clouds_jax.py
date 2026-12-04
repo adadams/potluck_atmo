@@ -1,0 +1,596 @@
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from functools import partial
+from typing import Final
+
+import jax
+import numpy as np
+from jax import Array
+from jax import numpy as jnp
+from jaxtyping import Float, Int
+
+from potluck.radiative_transfer.calculate_RT_jax import JAXDynamicInputsWithClouds
+from potluck.constants_and_conversions import AMU_IN_GRAMS
+from potluck.material.absorbing.Hminus_functions_jax import (
+    calculate_h_minus_mixing_ratios,
+)
+from potluck.material.clouds.cloud_metrics_jax import (
+    DEFAULT_SLAB_EDGE_WIDTH_IN_DEX,
+    calculate_cloud_number_densities_by_layer,
+    convert_cloud_remaining_fraction_to_thickness,
+)
+from potluck.material.gases.molecular_metrics_jax import (
+    calculate_mean_molecular_weight,
+    calculate_total_number_density,
+    mixing_ratios_to_number_densities_by_species,
+)
+from potluck.material.mixing_ratios_jax import (
+    calculate_two_level_mixing_ratios_by_species,
+    generate_uniform_and_two_level_mixing_ratios_by_level,
+)
+from potluck.model_builders.build_model_with_uniform_chemistry_jax import (
+    FixedVerticalStructureInputs,
+    FundamentalParameters,
+    build_default_fundamental_parameters,
+    build_temperature_profile,
+)
+from potluck.temperature.models_jax import calculate_smoothing_sigma
+from potluck.vertical.altitude_jax import (
+    altitudes_by_level_to_path_lengths,
+    calculate_altitude_profile,
+    convert_data_by_level_to_by_layer,
+)
+
+DEFAULT_TWO_LEVEL_TRANSITION_WIDTH_IN_DEX: Final[float] = 0.03
+
+CLOUD_PARAMETER_KEYS: Final[tuple[str, ...]] = (
+    "uniform_log_mixing_ratio",
+    "cloud_top_log10_pressure",
+    "cloud_thickness_relative_to_remaining_pressures",
+    "cloud_log10_mean_particle_radius",
+    "cloud_log10_particle_distribution_standard_deviation",
+)
+AREAL_FILLING_FRACTION_KEY: Final[str] = "areal_filling_fraction"
+
+
+# TODO: docstring (no description yet).
+@dataclass(frozen=True)
+class TwoLevelGasChemistryIndices:
+    shallow_log_abundance_indices: Int[Array, " two_level_species"]
+    deep_log_abundance_indices: Int[Array, " two_level_species"]
+    boundary_log10_pressure_indices: Int[Array, " two_level_species"]
+
+
+# TODO: docstring (no description yet).
+@dataclass(frozen=True)
+class SlabCloudIndices:
+    uniform_log_mixing_ratio_indices: Int[Array, " cloud_species"]
+    cloud_top_log10_pressure_indices: Int[Array, " cloud_species"]
+    cloud_thickness_indices: Int[Array, " cloud_species"]
+    cloud_log10_mean_particle_radius_indices: Int[Array, " cloud_species"]
+    cloud_log10_particle_distribution_standard_deviation_indices: Int[
+        Array, " cloud_species"
+    ]
+    areal_filling_fraction_index: int | None
+    patchy_cloud_species_mask: Float[Array, " cloud_species"]
+
+
+def compile_slab_cloud_indices(
+    cloud_parameter_indices: Mapping[str, Mapping[str, int]],
+) -> SlabCloudIndices:
+    """
+    Gathers each cloud species' parameter indices (`CLOUD_PARAMETER_KEYS`). A species
+    is patchy (only in the cloudy column) if and only if it has an
+    `areal_filling_fraction` parameter. Patchy species share the first patchy species'
+    fraction.
+    """
+    cloud_species_names: list[str] = list(cloud_parameter_indices.keys())
+
+    indices_by_key: dict[str, Int[Array, " cloud_species"]] = {
+        cloud_parameter_key: jnp.array(
+            [
+                cloud_parameter_indices[cloud_species_name][cloud_parameter_key]
+                for cloud_species_name in cloud_species_names
+            ]
+        )
+        for cloud_parameter_key in CLOUD_PARAMETER_KEYS
+    }
+
+    patchy_cloud_species_mask: Float[Array, " cloud_species"] = jnp.array(
+        [
+            float(
+                AREAL_FILLING_FRACTION_KEY
+                in cloud_parameter_indices[cloud_species_name]
+            )
+            for cloud_species_name in cloud_species_names
+        ]
+    )
+
+    areal_filling_fraction_indices: list[int] = [
+        cloud_parameter_indices[cloud_species_name][AREAL_FILLING_FRACTION_KEY]
+        for cloud_species_name in cloud_species_names
+        if AREAL_FILLING_FRACTION_KEY in cloud_parameter_indices[cloud_species_name]
+    ]
+
+    slab_cloud_indices: SlabCloudIndices = SlabCloudIndices(
+        *(
+            indices_by_key[cloud_parameter_key]
+            for cloud_parameter_key in CLOUD_PARAMETER_KEYS
+        ),
+        areal_filling_fraction_index=(
+            areal_filling_fraction_indices[0]
+            if areal_filling_fraction_indices
+            else None
+        ),
+        patchy_cloud_species_mask=patchy_cloud_species_mask,
+    )
+
+    return slab_cloud_indices
+
+
+def compile_two_level_gas_chemistry_indices(
+    two_level_parameter_indices: Mapping[str, Mapping[str, int]],
+) -> TwoLevelGasChemistryIndices:
+    """The shallow, deep, and boundary parameter indices of each two-level species."""
+    two_level_species: list[str] = list(two_level_parameter_indices.keys())
+
+    two_level_gas_chemistry_indices: TwoLevelGasChemistryIndices = (
+        TwoLevelGasChemistryIndices(
+            shallow_log_abundance_indices=jnp.array(
+                [
+                    two_level_parameter_indices[species]["shallow_log_abundance"]
+                    for species in two_level_species
+                ]
+            ),
+            deep_log_abundance_indices=jnp.array(
+                [
+                    two_level_parameter_indices[species]["deep_log_abundance"]
+                    for species in two_level_species
+                ]
+            ),
+            boundary_log10_pressure_indices=jnp.array(
+                [
+                    two_level_parameter_indices[species]["boundary_log10_pressure"]
+                    for species in two_level_species
+                ]
+            ),
+        )
+    )
+
+    return two_level_gas_chemistry_indices
+
+
+def build_uniform_and_two_level_gas_chemistry(
+    physical_parameters: Float[Array, " parameter"],
+    uniform_gas_parameter_indices: Int[Array, " uniform_species"],
+    two_level_gas_chemistry_indices: TwoLevelGasChemistryIndices | None,
+    fixed_vertical_structure_inputs: FixedVerticalStructureInputs,
+    filler_species_index: int,
+    uniform_species_positions: Mapping[str, int],
+    two_level_species_positions: Mapping[str, int],
+    two_level_transition_width_in_dex: float,
+) -> Float[Array, "species level"]:
+    """(species, level) mixing ratios."""
+    two_level_mixing_ratios_by_level: Float[Array, "two_level_species level"] | None = (
+        calculate_two_level_mixing_ratios_by_species(
+            physical_parameters[
+                two_level_gas_chemistry_indices.shallow_log_abundance_indices
+            ],
+            physical_parameters[
+                two_level_gas_chemistry_indices.deep_log_abundance_indices
+            ],
+            physical_parameters[
+                two_level_gas_chemistry_indices.boundary_log10_pressure_indices
+            ],
+            fixed_vertical_structure_inputs.log_pressures_by_level,
+            two_level_transition_width_in_dex,
+        )
+        if two_level_gas_chemistry_indices is not None
+        else None
+    )
+
+    mixing_ratios_by_level: Float[Array, "species level"] = (
+        generate_uniform_and_two_level_mixing_ratios_by_level(
+            physical_parameters[uniform_gas_parameter_indices],
+            two_level_mixing_ratios_by_level,
+            fixed_vertical_structure_inputs.species_order,
+            filler_species_index,
+            uniform_species_positions,
+            two_level_species_positions,
+            fixed_vertical_structure_inputs.log_pressures_by_level.shape[0],
+        )
+    )
+
+    return mixing_ratios_by_level
+
+
+# TODO: docstring (no description yet).
+# TODO: check comment. A pytree, since it is returned from a jitted function.
+@partial(
+    jax.tree_util.register_dataclass,
+    data_fields=[
+        "temperatures_by_level",
+        "temperatures_by_layer",
+        "number_densities_by_layer",
+        "filler_number_densities_by_layer",
+        "path_lengths",
+        "planet_radius_in_cm",
+        "h_minus_number_densities_by_layer",
+        "total_number_densities_by_layer",
+    ],
+    meta_fields=[],
+)
+@dataclass(frozen=True)
+class VerticalStructureWithClouds:
+    temperatures_by_level: Float[Array, " level"]
+    temperatures_by_layer: Float[Array, " layer"]
+    number_densities_by_layer: Float[Array, "species layer"]
+    filler_number_densities_by_layer: Float[Array, " layer"]
+    path_lengths: Float[Array, " layer"]
+    planet_radius_in_cm: Float[Array, ""]
+    h_minus_number_densities_by_layer: Float[Array, "3 layer"]
+    total_number_densities_by_layer: Float[Array, " layer"]
+
+
+def compile_vertical_structure_with_clouds(
+    temperatures_by_level: Float[Array, " level"],
+    mixing_ratios_by_level: Float[Array, "species level"],
+    fundamental_parameters: FundamentalParameters,
+    fixed_vertical_structure_inputs: FixedVerticalStructureInputs,
+    filler_species_index: int,
+    sodium_index: int | None,
+    potassium_index: int | None,
+) -> VerticalStructureWithClouds:
+    """
+    As in the cloud-free builder, except that the mixing ratios are interpolated to
+    the layers.
+    """
+    pressures_by_level: Float[Array, " level"] = (
+        fixed_vertical_structure_inputs.pressures_by_level
+    )
+    pressures_by_layer: Float[Array, " layer"] = (
+        fixed_vertical_structure_inputs.pressures_by_layer
+    )
+
+    total_number_densities_by_level: Float[Array, " level"] = (
+        calculate_total_number_density(pressures_by_level, temperatures_by_level)
+    )
+
+    h_minus_mixing_ratios_by_level: Float[Array, "3 level"] = (
+        calculate_h_minus_mixing_ratios(
+            mixing_ratios_by_level,
+            temperatures_by_level,
+            total_number_densities_by_level,
+            filler_species_index,
+            fixed_vertical_structure_inputs.h2_filler_fraction,
+            sodium_index,
+            potassium_index,
+        )
+    )
+
+    mean_molecular_weights_in_g: Float[Array, " level"] = (
+        calculate_mean_molecular_weight(
+            mixing_ratios_by_level,
+            h_minus_mixing_ratios_by_level,
+            fixed_vertical_structure_inputs.species_molecular_weights_in_amu,
+            fixed_vertical_structure_inputs.h_molecular_weight_in_amu,
+            fixed_vertical_structure_inputs.h_minus_molecular_weight_in_amu,
+            fixed_vertical_structure_inputs.electron_molecular_weight_in_amu,
+        )
+        * AMU_IN_GRAMS
+    )
+
+    altitudes_by_level_in_cm: Float[Array, " level"] = calculate_altitude_profile(
+        fixed_vertical_structure_inputs.log_pressures_by_level,
+        temperatures_by_level,
+        mean_molecular_weights_in_g,
+        fundamental_parameters.planet_radius_in_cm,
+        fundamental_parameters.planet_mass_in_g,
+    )
+
+    path_lengths: Float[Array, " layer"] = altitudes_by_level_to_path_lengths(
+        altitudes_by_level_in_cm
+    )
+
+    temperatures_by_layer: Float[Array, " layer"] = convert_data_by_level_to_by_layer(
+        temperatures_by_level, pressures_by_level, pressures_by_layer
+    )
+
+    mixing_ratios_by_layer: Float[Array, "species layer"] = jax.vmap(
+        lambda mixing_ratios_for_species: convert_data_by_level_to_by_layer(
+            mixing_ratios_for_species, pressures_by_level, pressures_by_layer
+        )
+    )(mixing_ratios_by_level)
+
+    number_densities_by_layer: Float[Array, "species layer"] = (
+        mixing_ratios_to_number_densities_by_species(
+            mixing_ratios_by_layer, pressures_by_layer, temperatures_by_layer
+        )
+    )
+
+    total_number_densities_by_layer: Float[Array, " layer"] = (
+        calculate_total_number_density(pressures_by_layer, temperatures_by_layer)
+    )
+
+    filler_number_densities_by_layer: Float[Array, " layer"] = (
+        mixing_ratios_by_layer[filler_species_index] * total_number_densities_by_layer
+    )
+
+    h_minus_mixing_ratios_by_layer: Float[Array, "3 layer"] = jax.vmap(
+        lambda h_minus_mixing_ratios_for_species: convert_data_by_level_to_by_layer(
+            h_minus_mixing_ratios_for_species, pressures_by_level, pressures_by_layer
+        )
+    )(h_minus_mixing_ratios_by_level)
+
+    h_minus_number_densities_by_layer: Float[Array, "3 layer"] = (
+        h_minus_mixing_ratios_by_layer * total_number_densities_by_layer[None, :]
+    )
+
+    vertical_structure: VerticalStructureWithClouds = VerticalStructureWithClouds(
+        temperatures_by_level=temperatures_by_level,
+        temperatures_by_layer=temperatures_by_layer,
+        number_densities_by_layer=number_densities_by_layer,
+        filler_number_densities_by_layer=filler_number_densities_by_layer,
+        path_lengths=path_lengths,
+        planet_radius_in_cm=fundamental_parameters.planet_radius_in_cm,
+        h_minus_number_densities_by_layer=h_minus_number_densities_by_layer,
+        total_number_densities_by_layer=total_number_densities_by_layer,
+    )
+
+    return vertical_structure
+
+
+# TODO: docstring (no description yet).
+# TODO: check comment. A pytree, since it is returned from a jitted function.
+@partial(
+    jax.tree_util.register_dataclass,
+    data_fields=[
+        "cloud_number_densities_by_layer",
+        "cloud_mean_particle_radii",
+        "cloud_log10_particle_distribution_standard_deviations",
+        "areal_filling_fraction",
+    ],
+    meta_fields=[],
+)
+@dataclass(frozen=True)
+class SlabCloudChemistry:
+    cloud_number_densities_by_layer: Float[Array, "cloud_species layer"]
+    cloud_mean_particle_radii: Float[Array, " cloud_species"]
+    cloud_log10_particle_distribution_standard_deviations: Float[
+        Array, " cloud_species"
+    ]
+    areal_filling_fraction: Float[Array, ""]
+
+
+def build_uniform_slab_cloud_chemistry(
+    physical_parameters: Float[Array, " parameter"],
+    slab_cloud_indices: SlabCloudIndices,
+    fixed_vertical_structure_inputs: FixedVerticalStructureInputs,
+    total_number_densities_by_layer: Float[Array, " layer"],
+    maximum_log10_pressure: float,
+    slab_edge_width_in_dex: float,
+) -> SlabCloudChemistry:
+    """
+    Cloud number densities by layer, mean particle radii (10^log10 radius), the
+    log-normal widths, and the areal filling fraction (1.0 if no species is patchy).
+    """
+    cloud_top_log10_pressures: Float[Array, " cloud_species"] = physical_parameters[
+        slab_cloud_indices.cloud_top_log10_pressure_indices
+    ]
+
+    areal_filling_fraction: Float[Array, ""] = (
+        physical_parameters[slab_cloud_indices.areal_filling_fraction_index]
+        if slab_cloud_indices.areal_filling_fraction_index is not None
+        else jnp.array(1.0)
+    )
+
+    cloud_log10_thicknesses: Float[Array, " cloud_species"] = (
+        convert_cloud_remaining_fraction_to_thickness(
+            cloud_top_log10_pressures,
+            physical_parameters[slab_cloud_indices.cloud_thickness_indices],
+            maximum_log10_pressure,
+        )
+    )
+
+    cloud_number_densities_by_layer: Float[Array, "cloud_species layer"] = jax.vmap(
+        lambda log10_uniform_cloud_mixing_ratio, cloud_top_log10_pressure, cloud_log10_thickness: (
+            calculate_cloud_number_densities_by_layer(
+                log10_uniform_cloud_mixing_ratio,
+                cloud_top_log10_pressure,
+                cloud_log10_thickness,
+                fixed_vertical_structure_inputs.log_pressures_by_layer,
+                total_number_densities_by_layer,
+                slab_edge_width_in_dex,
+            )
+        )
+    )(
+        physical_parameters[slab_cloud_indices.uniform_log_mixing_ratio_indices],
+        cloud_top_log10_pressures,
+        cloud_log10_thicknesses,
+    )
+
+    slab_cloud_chemistry: SlabCloudChemistry = SlabCloudChemistry(
+        cloud_number_densities_by_layer=cloud_number_densities_by_layer,
+        cloud_mean_particle_radii=10.0
+        ** physical_parameters[
+            slab_cloud_indices.cloud_log10_mean_particle_radius_indices
+        ],
+        cloud_log10_particle_distribution_standard_deviations=physical_parameters[
+            slab_cloud_indices.cloud_log10_particle_distribution_standard_deviation_indices
+        ],
+        areal_filling_fraction=areal_filling_fraction,
+    )
+
+    return slab_cloud_chemistry
+
+
+def generate_vertical_structure_model_with_clouds(
+    fixed_vertical_structure_inputs: FixedVerticalStructureInputs,
+    parameter_indices: Mapping[str, int],
+    cloud_parameter_indices: Mapping[str, Mapping[str, int]],
+    sodium_index: int | None = None,
+    potassium_index: int | None = None,
+    slab_edge_width_in_dex: float = DEFAULT_SLAB_EDGE_WIDTH_IN_DEX,
+    two_level_parameter_indices: Mapping[str, Mapping[str, int]] | None = None,
+    two_level_transition_width_in_dex: float = DEFAULT_TWO_LEVEL_TRANSITION_WIDTH_IN_DEX,
+) -> Callable[[Float[Array, " parameter"]], JAXDynamicInputsWithClouds]:
+    """
+    Returns the function from the atmospheric parameters to
+    `JAXDynamicInputsWithClouds`.
+    """
+    species_order: Sequence[str] = fixed_vertical_structure_inputs.species_order
+    filler_species: str = fixed_vertical_structure_inputs.filler_species
+
+    filler_species_index: int = (
+        species_order.index(filler_species) if filler_species in species_order else 0
+    )
+
+    if sodium_index is None or potassium_index is None:
+        sodium_index: int | None = (
+            species_order.index("na") if "na" in species_order else None
+        )
+        potassium_index: int | None = (
+            species_order.index("k") if "k" in species_order else None
+        )
+
+    two_level_species: list[str] = (
+        list(two_level_parameter_indices.keys())
+        if two_level_parameter_indices is not None
+        else []
+    )
+
+    uniform_species: list[str] = [
+        species_name
+        for species_name in species_order
+        if species_name != filler_species and species_name not in two_level_species
+    ]
+
+    uniform_gas_parameter_indices: Int[Array, " uniform_species"] = jnp.array(
+        [
+            parameter_indices[f"uniform_{species_name}_log_abundance"]
+            for species_name in uniform_species
+        ]
+    )
+
+    two_level_gas_chemistry_indices: TwoLevelGasChemistryIndices | None = (
+        compile_two_level_gas_chemistry_indices(two_level_parameter_indices)
+        if two_level_species
+        else None
+    )
+
+    uniform_species_positions: dict[str, int] = {
+        species_name: position for position, species_name in enumerate(uniform_species)
+    }
+    two_level_species_positions: dict[str, int] = {
+        species_name: position
+        for position, species_name in enumerate(two_level_species)
+    }
+
+    slab_cloud_indices: SlabCloudIndices = compile_slab_cloud_indices(
+        cloud_parameter_indices
+    )
+
+    maximum_log10_pressure: float = float(
+        fixed_vertical_structure_inputs.log_pressures_by_level[-1]
+    )
+
+    smoothing_sigma: float = calculate_smoothing_sigma(
+        fixed_vertical_structure_inputs.log_pressure_nodes,
+        len(fixed_vertical_structure_inputs.pressures_by_level),
+        fixed_vertical_structure_inputs.smoothing_parameter,
+    )
+
+    def calculate_vertical_structure_with_clouds(
+        physical_parameters: Float[Array, " parameter"],
+    ) -> tuple[
+        VerticalStructureWithClouds,
+        SlabCloudChemistry,
+        Float[Array, " cloud_species"],
+    ]:
+        temperatures_by_level: Float[Array, " level"] = build_temperature_profile(
+            physical_parameters,
+            parameter_indices,
+            fixed_vertical_structure_inputs,
+            smoothing_sigma,
+        )
+
+        mixing_ratios_by_level: Float[Array, "species level"] = (
+            build_uniform_and_two_level_gas_chemistry(
+                physical_parameters,
+                uniform_gas_parameter_indices,
+                two_level_gas_chemistry_indices,
+                fixed_vertical_structure_inputs,
+                filler_species_index,
+                uniform_species_positions,
+                two_level_species_positions,
+                two_level_transition_width_in_dex,
+            )
+        )
+
+        fundamental_parameters: FundamentalParameters = (
+            build_default_fundamental_parameters(physical_parameters, parameter_indices)
+        )
+
+        vertical_structure: VerticalStructureWithClouds = (
+            compile_vertical_structure_with_clouds(
+                temperatures_by_level,
+                mixing_ratios_by_level,
+                fundamental_parameters,
+                fixed_vertical_structure_inputs,
+                filler_species_index,
+                sodium_index,
+                potassium_index,
+            )
+        )
+
+        slab_cloud_chemistry: SlabCloudChemistry = build_uniform_slab_cloud_chemistry(
+            physical_parameters,
+            slab_cloud_indices,
+            fixed_vertical_structure_inputs,
+            vertical_structure.total_number_densities_by_layer,
+            maximum_log10_pressure,
+            slab_edge_width_in_dex,
+        )
+
+        return (
+            vertical_structure,
+            slab_cloud_chemistry,
+            slab_cloud_indices.patchy_cloud_species_mask,
+        )
+
+    jitted_vertical_structure_with_clouds: Callable = jax.jit(
+        calculate_vertical_structure_with_clouds
+    )
+
+    def vertical_structure_model_with_clouds(
+        physical_parameters: Float[Array | np.ndarray, " parameter"],
+    ) -> JAXDynamicInputsWithClouds:
+        vertical_structure, slab_cloud_chemistry, patchy_cloud_species_mask = (
+            jitted_vertical_structure_with_clouds(physical_parameters)
+        )
+
+        dynamic_inputs: JAXDynamicInputsWithClouds = JAXDynamicInputsWithClouds(
+            temperatures_by_level=vertical_structure.temperatures_by_level,
+            pressures_by_level=fixed_vertical_structure_inputs.pressures_by_level,
+            temperatures_by_layer=vertical_structure.temperatures_by_layer,
+            pressures_by_layer=fixed_vertical_structure_inputs.pressures_by_layer,
+            number_densities=vertical_structure.number_densities_by_layer,
+            filler_number_densities_by_layer=vertical_structure.filler_number_densities_by_layer,
+            path_lengths=vertical_structure.path_lengths,
+            planet_radius_in_cm=vertical_structure.planet_radius_in_cm,
+            distance_to_system_in_cm=jnp.array(
+                fixed_vertical_structure_inputs.distance_to_system_in_cm
+            ),
+            cloud_number_densities=slab_cloud_chemistry.cloud_number_densities_by_layer,
+            cloud_mean_particle_radii=slab_cloud_chemistry.cloud_mean_particle_radii,
+            cloud_log10_particle_distribution_standard_deviations=(
+                slab_cloud_chemistry.cloud_log10_particle_distribution_standard_deviations
+            ),
+            areal_filling_fraction=slab_cloud_chemistry.areal_filling_fraction,
+            patchy_cloud_species_mask=patchy_cloud_species_mask,
+            h_minus_number_densities=vertical_structure.h_minus_number_densities_by_layer,
+        )
+
+        return dynamic_inputs
+
+    return vertical_structure_model_with_clouds

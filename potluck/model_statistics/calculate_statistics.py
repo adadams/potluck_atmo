@@ -1,4 +1,5 @@
 import numpy as np
+from jaxtyping import Float
 
 from potluck.basic_types import WavelengthDimension
 from potluck.xarray_functional_wrappers import Dimensionalize
@@ -13,10 +14,13 @@ from potluck.xarray_functional_wrappers import Dimensionalize
     result_dimensions=(None,),
 )
 def calculate_log_likelihood(
-    model: np.ndarray, data: np.ndarray, data_error: np.ndarray
+    model_fluxes: Float[np.ndarray, " wavelength"],
+    data_fluxes: Float[np.ndarray, " wavelength"],
+    data_errors: Float[np.ndarray, " wavelength"],
 ) -> float:
     return -0.5 * np.sum(
-        ((data - model) / data_error) ** 2 + np.log(2 * np.pi * data_error**2)
+        ((data_fluxes - model_fluxes) / data_errors) ** 2
+        + np.log(2 * np.pi * data_errors**2)
     )
 
 
@@ -30,11 +34,11 @@ def calculate_log_likelihood(
     result_dimensions=(None,),
 )
 def calculate_reduced_chi_squared_statistic(
-    model: np.ndarray,
-    data: np.ndarray,
-    data_error: np.ndarray,
+    model_fluxes: Float[np.ndarray, " wavelength"],
+    data_fluxes: Float[np.ndarray, " wavelength"],
+    data_errors: Float[np.ndarray, " wavelength"],
     number_of_free_parameters: int,
 ):
-    return np.sum((data - model) ** 2 / data_error**2) / (
-        len(data) - number_of_free_parameters
+    return np.sum((data_fluxes - model_fluxes) ** 2 / data_errors**2) / (
+        len(data_fluxes) - number_of_free_parameters
     )

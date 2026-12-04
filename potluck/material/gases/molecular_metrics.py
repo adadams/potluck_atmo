@@ -3,20 +3,40 @@ from typing import Final
 import msgspec
 import numpy as np
 import xarray as xr
+from jaxtyping import Float
 
-from potluck.basic_types import NonnegativeValue
+from potluck.basic_types import (
+    DataArrayWithDimensions,
+    DatasetWithDimensions,
+    NonnegativeValue,
+)
 from potluck.constants_and_conversions import BOLTZMANN_CONSTANT_IN_CGS
 
 SOLAR_METAL_FRACTION: Final[float] = 0.0196
 
+H2_MOLECULAR_WEIGHT_IN_AMU: Final[float] = 2.02
+HE_MOLECULAR_WEIGHT_IN_AMU: Final[float] = 4.00
+
+H2HE_FILLER_H2_FRACTION: Final[float] = 0.83
+
+
+def calculate_filler_molecular_weight_in_amu(h2_filler_fraction: float) -> float:
+    filler_molecular_weight_in_amu: float = (
+        h2_filler_fraction * H2_MOLECULAR_WEIGHT_IN_AMU
+        + (1.0 - h2_filler_fraction) * HE_MOLECULAR_WEIGHT_IN_AMU
+    )
+
+    return filler_molecular_weight_in_amu
+
+
 NONMETAL_MOLECULAR_WEIGHTS: Final[dict[str, float]] = {
     "h": 1.01,
     "h-": 1.01,
-    "h2": 2.02,
-    "h2only": 2.02,
-    "he": 4.00,
-    "h2he": 2.55,  # 83% H2, 17% He
-    "h2heh-": 2.55,  # 83% H2, 17% He
+    "h2": H2_MOLECULAR_WEIGHT_IN_AMU,
+    "h2only": H2_MOLECULAR_WEIGHT_IN_AMU,
+    "he": HE_MOLECULAR_WEIGHT_IN_AMU,
+    "h2he": calculate_filler_molecular_weight_in_amu(H2HE_FILLER_H2_FRACTION),
+    "h2heh-": calculate_filler_molecular_weight_in_amu(H2HE_FILLER_H2_FRACTION),
     "e-": 0.0005485799094,
 }
 
@@ -30,7 +50,8 @@ METAL_MOLECULAR_WEIGHTS: Final[dict[str, float]] = {
     "co2": 44.01,
     "nh3": 17.03,
     "h2s": 34.07,
-    "Burrows_alk": 23.94,  # ~1 part potassium for 16 parts sodium
+    "so2": 64.07,
+    "Burrows_alk": 23.94,  # TODO: check comment. ~1 part potassium for 16 parts sodium
     "Lupu_alk": 23.94,
     "na": 22.99,
     "k": 39.098,
@@ -190,14 +211,14 @@ ASPLUND_SOLAR_ELEMENTAL_ABUNDANCES_RELATIVE_TO_H: Final[dict[str, float]] = {
 
 
 class MoleculeMetrics(msgspec.Struct):
-    CtoO_ratio: float | np.ndarray[np.float64]
-    mean_molecular_weight: float | np.ndarray[np.float64]
-    metallicity: float | np.ndarray[np.float64]
+    CtoO_ratio: float | Float[np.ndarray, "*shape"]
+    mean_molecular_weight: float | Float[np.ndarray, "*shape"]
+    metallicity: float | Float[np.ndarray, "*shape"]
 
 
 def calculate_CtoO_ratio(
-    mixing_ratios: dict[str, float | np.ndarray[np.float64]],
-) -> float | np.ndarray[np.float64]:
+    mixing_ratios: dict[str, float | Float[np.ndarray, "*shape"]],
+) -> float | Float[np.ndarray, "*shape"]:
     carbon = 0.0
     oxygen = 0.0
 
@@ -215,26 +236,26 @@ def calculate_CtoO_ratio(
 
 
 def calculate_elemental_ratios_by_xarray(
-    number_density_by_level: xr.Dataset,
-    reference_molecular_data: xr.Dataset,
+    number_density_by_level: DatasetWithDimensions[" pressure"],
+    reference_molecular_data: DatasetWithDimensions["molecular_species element"],
     numerator_elements: str | list[str] = ["c", "c", "n"],
     denominator_elements: str | list[str] = ["o", "h", "h"],
-) -> NonnegativeValue:
+) -> dict[str, NonnegativeValue]:
     numerator_elemental_set: list[str] = list(set(numerator_elements))
     denominator_elemental_set: list[str] = list(set(denominator_elements))
 
-    number_column_density: xr.DataArray = number_density_by_level.to_dataarray(
-        dim="molecular_species"
-    ).sum("pressure")
-
-    reference_numerator_element_count: xr.DataArray = (
-        reference_molecular_data.atoms_per_molecule.sel(element=numerator_elemental_set)
+    number_column_density: DataArrayWithDimensions[" molecular_species"] = (
+        number_density_by_level.to_dataarray(dim="molecular_species").sum("pressure")
     )
 
-    reference_denominator_element_count: xr.DataArray = (
-        reference_molecular_data.atoms_per_molecule.sel(
-            element=denominator_elemental_set
-        )
+    reference_numerator_element_count: DataArrayWithDimensions[
+        "molecular_species element"
+    ] = reference_molecular_data.atoms_per_molecule.sel(element=numerator_elemental_set)
+
+    reference_denominator_element_count: DataArrayWithDimensions[
+        "molecular_species element"
+    ] = reference_molecular_data.atoms_per_molecule.sel(
+        element=denominator_elemental_set
     )
 
     elemental_ratios: dict[str, NonnegativeValue] = {
@@ -259,7 +280,8 @@ def calculate_elemental_ratios_by_xarray(
 
 
 def calculate_C_to_O_ratio_by_xarray(
-    number_density_by_level: xr.Dataset, reference_molecular_data: xr.Dataset
+    number_density_by_level: DatasetWithDimensions[" pressure"],
+    reference_molecular_data: DatasetWithDimensions["molecular_species element"],
 ) -> NonnegativeValue:
     return calculate_elemental_ratios_by_xarray(
         number_density_by_level,
@@ -270,9 +292,9 @@ def calculate_C_to_O_ratio_by_xarray(
 
 
 def calculate_metallicity_by_molecular_weight_ratio(
-    mixing_ratios: dict[str, float | np.ndarray[np.float64]],
+    mixing_ratios: dict[str, float | Float[np.ndarray, "*shape"]],
     reference_metal_fraction: float = SOLAR_METAL_FRACTION,
-) -> float | np.ndarray[np.float64]:
+) -> float | Float[np.ndarray, "*shape"]:
     metal_compounds = METAL_MOLECULAR_WEIGHTS.keys()
 
     metals = 0.0
@@ -285,7 +307,7 @@ def calculate_metallicity_by_molecular_weight_ratio(
 
 
 def calculate_metallicity(
-    mixing_ratios: dict[str, float | np.ndarray[np.float64]],
+    mixing_ratios: dict[str, float | Float[np.ndarray, "*shape"]],
     reference_solar_abundances: dict[
         str, float
     ] = ASPLUND_SOLAR_ELEMENTAL_ABUNDANCES_RELATIVE_TO_H,
@@ -329,32 +351,35 @@ def calculate_metallicity(
 
 
 def calculate_metallicity_by_xarray(
-    number_density_by_level: xr.Dataset, reference_molecular_data: xr.Dataset
+    number_density_by_level: DatasetWithDimensions[" pressure"],
+    reference_molecular_data: DatasetWithDimensions["molecular_species element"],
 ) -> float:
-    number_density_by_level: xr.DataArray = number_density_by_level.to_dataarray(
-        dim="molecular_species"
+    number_density_by_level: DataArrayWithDimensions["molecular_species pressure"] = (
+        number_density_by_level.to_dataarray(dim="molecular_species")
     )
 
-    total_number_density: xr.DataArray = number_density_by_level.sum(
+    total_number_density: DataArrayWithDimensions[""] = number_density_by_level.sum(
         ("molecular_species", "pressure")
     )
 
-    reference_molecular_data_for_model = reference_molecular_data.sel(
+    reference_molecular_data_for_model: DatasetWithDimensions[
+        "molecular_species element"
+    ] = reference_molecular_data.sel(
         molecular_species=number_density_by_level.molecular_species
     )
 
-    is_H_or_He: xr.DataArray = reference_molecular_data_for_model.element.isin(
-        ["h", "he"]
+    is_H_or_He: DataArrayWithDimensions[" element"] = (
+        reference_molecular_data_for_model.element.isin(["h", "he"])
     )
-    is_a_metal: xr.DataArray = ~is_H_or_He
+    is_a_metal: DataArrayWithDimensions[" element"] = ~is_H_or_He
 
-    reference_H_data_for_model: xr.Dataset = reference_molecular_data_for_model.sel(
-        element="h"
+    reference_H_data_for_model: DatasetWithDimensions[" molecular_species"] = (
+        reference_molecular_data_for_model.sel(element="h")
     )
 
-    reference_molecular_data_for_model_by_metals: xr.Dataset = (
-        reference_molecular_data_for_model.where(is_a_metal, drop=True)
-    )
+    reference_molecular_data_for_model_by_metals: DatasetWithDimensions[
+        "molecular_species element"
+    ] = reference_molecular_data_for_model.where(is_a_metal, drop=True)
 
     model_metal_ratio: NonnegativeValue = (
         (
@@ -388,18 +413,18 @@ def calculate_metallicity_by_xarray(
 
 
 def curate_molecular_weights(
-    mixing_ratios: dict[str, float | np.ndarray[np.float64]],
+    mixing_ratios: dict[str, float | Float[np.ndarray, "*shape"]],
     molecular_weights: dict[str, float] = MOLECULAR_WEIGHTS,
-) -> np.ndarray[np.float64]:
+) -> dict[str, float]:
     # TODO: this is essentially just picking the compounds by key.
 
     return {compound: molecular_weights[compound] for compound in mixing_ratios}
 
 
 def calculate_weighted_molecular_weights(
-    mixing_ratios: dict[str, float | np.ndarray[np.float64]],
+    mixing_ratios: dict[str, float | Float[np.ndarray, "*shape"]],
     molecular_weights: dict[str, float] = MOLECULAR_WEIGHTS,
-) -> np.ndarray[np.float64]:
+) -> dict[str, float | Float[np.ndarray, "*shape"]]:
     return {
         compound: molecular_weights[compound] * mixing_ratios[compound]
         for compound in mixing_ratios
@@ -407,9 +432,9 @@ def calculate_weighted_molecular_weights(
 
 
 def calculate_mean_molecular_weight(
-    mixing_ratios: dict[str, float | np.ndarray[np.float64]],
-) -> float | np.ndarray[np.float64]:
-    weighted_molecular_weights: np.ndarray[np.float64] = (
+    mixing_ratios: dict[str, float | Float[np.ndarray, "*shape"]],
+) -> float | Float[np.ndarray, "*shape"]:
+    weighted_molecular_weights: dict[str, float | Float[np.ndarray, "*shape"]] = (
         calculate_weighted_molecular_weights(mixing_ratios)
     )
 
@@ -417,23 +442,27 @@ def calculate_mean_molecular_weight(
 
 
 def calculate_molecular_metrics(
-    mixing_ratios: dict[str, float | np.ndarray[np.float64]],
+    mixing_ratios: dict[str, float | Float[np.ndarray, "*shape"]],
 ) -> MoleculeMetrics:
-    ctoo_ratio: float | np.ndarray[np.float64] = calculate_CtoO_ratio(mixing_ratios)
+    ctoo_ratio: float | Float[np.ndarray, "*shape"] = calculate_CtoO_ratio(
+        mixing_ratios
+    )
 
-    mean_molecular_weight: float | np.ndarray[np.float64] = (
+    mean_molecular_weight: float | Float[np.ndarray, "*shape"] = (
         calculate_mean_molecular_weight(mixing_ratios)
     )
 
-    metallicity: float | np.ndarray[np.float64] = calculate_metallicity(mixing_ratios)
+    metallicity: float | Float[np.ndarray, "*shape"] = calculate_metallicity(
+        mixing_ratios
+    )
 
     return MoleculeMetrics(ctoo_ratio, mean_molecular_weight, metallicity)
 
 
 def mixing_ratios_to_partial_pressures_by_species(
-    mixing_ratio_by_level: np.ndarray[np.float64],
-    molecular_weight_by_level: np.ndarray[np.float64],
-    mean_molecular_weight_by_level: np.ndarray[np.float64],
+    mixing_ratio_by_level: Float[np.ndarray, " level"],
+    molecular_weight_by_level: Float[np.ndarray, " level"],
+    mean_molecular_weight_by_level: Float[np.ndarray, " level"],
 ):
     return (
         mixing_ratio_by_level
@@ -443,33 +472,37 @@ def mixing_ratios_to_partial_pressures_by_species(
 
 
 def calculate_total_number_density(
-    pressure_in_cgs: np.ndarray[np.float64],
-    temperatures_in_K: np.ndarray[np.float64],
-) -> np.ndarray[np.float64]:
-    total_number_density: np.ndarray[np.float64] = pressure_in_cgs / (
-        BOLTZMANN_CONSTANT_IN_CGS * temperatures_in_K
+    pressures_in_cgs: Float[np.ndarray, "*shape"] | xr.DataArray,
+    temperatures_in_K: Float[np.ndarray, "*shape"] | xr.DataArray,
+) -> Float[np.ndarray, "*shape"] | xr.DataArray:
+    total_number_densities: Float[np.ndarray, "*shape"] | xr.DataArray = (
+        pressures_in_cgs / (BOLTZMANN_CONSTANT_IN_CGS * temperatures_in_K)
     )
 
-    return total_number_density
+    return total_number_densities
 
 
 def mixing_ratios_to_number_densities_by_species(
-    mixing_ratios_by_level: np.ndarray[np.float64],
-    pressure_in_cgs: np.ndarray[np.float64],
-    temperatures_in_K: np.ndarray[np.float64],
-) -> np.ndarray[np.float64]:
-    total_number_density: np.ndarray[np.float64] = calculate_total_number_density(
-        pressure_in_cgs, temperatures_in_K
+    mixing_ratios: Float[np.ndarray, "*shape"] | xr.DataArray,
+    pressures_in_cgs: Float[np.ndarray, "*shape"] | xr.DataArray,
+    temperatures_in_K: Float[np.ndarray, "*shape"] | xr.DataArray,
+) -> Float[np.ndarray, "*shape"] | xr.DataArray:
+    total_number_densities: Float[np.ndarray, "*shape"] | xr.DataArray = (
+        calculate_total_number_density(pressures_in_cgs, temperatures_in_K)
     )
 
-    return mixing_ratios_by_level * total_number_density
+    number_densities: Float[np.ndarray, "*shape"] | xr.DataArray = (
+        mixing_ratios * total_number_densities
+    )
+
+    return number_densities
 
 
 def mixing_ratios_to_number_densities(
-    mixing_ratios_by_level: dict[str, np.ndarray[np.float64]],
-    pressure_in_cgs: np.ndarray[np.float64],
-    temperatures_in_K: np.ndarray[np.float64],
-) -> dict[str, np.ndarray[np.float64]]:
+    mixing_ratios_by_level: dict[str, Float[np.ndarray, " level"]],
+    pressure_in_cgs: Float[np.ndarray, " level"],
+    temperatures_in_K: Float[np.ndarray, " level"],
+) -> dict[str, Float[np.ndarray, " level"]]:
     return {
         species: mixing_ratios_to_number_densities_by_species(
             mixing_ratios_by_level[species],
@@ -481,13 +514,13 @@ def mixing_ratios_to_number_densities(
 
 
 def calculate_cumulative_molecular_metrics(
-    mixing_ratios_by_level: dict[str, np.ndarray[np.float64]],
-    pressure_in_cgs: np.ndarray[np.float64],
-    temperatures_in_K: np.ndarray[np.float64],
+    mixing_ratios_by_level: dict[str, Float[np.ndarray, " level"]],
+    pressure_in_cgs: Float[np.ndarray, " level"],
+    temperatures_in_K: Float[np.ndarray, " level"],
 ):
-    # Probably should be implemented with xarray structures with species as a coordinate,
+    # TODO: check comment. Probably should be implemented with xarray structures with species as a coordinate,
     # rather than as dictionaries. Okay for now.
-    number_densities_by_level: dict[str, np.ndarray[np.float64]] = (
+    number_densities_by_level: dict[str, Float[np.ndarray, " level"]] = (
         mixing_ratios_to_number_densities(
             mixing_ratios_by_level,
             pressure_in_cgs,
@@ -495,7 +528,7 @@ def calculate_cumulative_molecular_metrics(
         )
     )
 
-    mean_mixing_ratios: dict[str, np.ndarray[np.float64]] = {
+    mean_mixing_ratios: dict[str, Float[np.ndarray, ""]] = {
         species: np.sum(
             mixing_ratios_by_level[species]
             * number_densities_by_level[species]

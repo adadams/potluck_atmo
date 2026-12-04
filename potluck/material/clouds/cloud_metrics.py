@@ -6,11 +6,15 @@ from typing import Final
 import jax
 import numpy as np
 import xarray as xr
+from jax import Array
 from jax import numpy as jnp
+from jaxtyping import Float
 
 sys.path.append(str(Path(__file__).parent.parent.parent.parent))
 
 from potluck.basic_types import (
+    DataArrayWithDimensions,
+    DatasetWithDimensions,
     LogMixingRatioValue,
     NonnegativeValue,
     NormalizedValue,
@@ -43,23 +47,21 @@ def convert_cloud_remaining_fraction_to_thickness(
 def convert_cloud_top_pressure_and_thickness_to_top_and_bottom_level_indices(
     cloud_top_log10_pressure: float,
     cloud_log10_thickness: float,
-    log10_pressures_by_level: np.ndarray,
+    log10_pressures_by_level: Float[Array | np.ndarray, " level"] | xr.DataArray,
 ) -> tuple[float, float]:
     cloud_bottom_log10_pressure: float = (
         cloud_top_log10_pressure + cloud_log10_thickness
     )
 
-    integer_part_of_top_level_index, integer_part_of_bottom_level_index = (
+    integer_part_of_top_level_index, integer_part_of_bottom_level_index = np.clip(
         np.searchsorted(
             log10_pressures_by_level,
             [cloud_top_log10_pressure, cloud_bottom_log10_pressure],
         )
+        - 1,
+        0,
+        len(log10_pressures_by_level) - 2,
     )
-
-    # if the bottom of the cloud layer is at the bottom of the atmosphere, then we attach it to the
-    # previous layer
-    if integer_part_of_bottom_level_index == len(log10_pressures_by_level) - 1:
-        integer_part_of_bottom_level_index -= 1
 
     (
         left_hand_top_pressure,
@@ -85,7 +87,7 @@ def convert_cloud_top_pressure_and_thickness_to_top_and_bottom_level_indices(
         / (right_hand_bottom_pressure - left_hand_bottom_pressure),
         0,
         1 - SMALL_VALUE,
-    )  # this should only over be exactly one if the bottom of the cloud layer is at the bottom of the atmosphere
+    )  # TODO: check comment. this should only over be exactly one if the bottom of the cloud layer is at the bottom of the atmosphere
 
     return (
         integer_part_of_top_level_index + fractional_part_of_top_level_index,
@@ -127,18 +129,28 @@ def convert_fraction_of_remaining_pressures_to_level_index(
     ),
 )
 def calculate_power_law_cloud_two_stream_parameters_across_wavelengths(
-    cloud_forward_scattering_coefficients_at_reference_wavelength_by_layer: np.ndarray,
-    cloud_backward_scattering_coefficients_at_reference_wavelength_by_layer: np.ndarray,
-    cloud_absorption_coefficients_at_reference_wavelength_by_layer: np.ndarray,
+    cloud_forward_scattering_coefficients_at_reference_wavelength_by_layer: Float[
+        np.ndarray, " layer"
+    ],
+    cloud_backward_scattering_coefficients_at_reference_wavelength_by_layer: Float[
+        np.ndarray, " layer"
+    ],
+    cloud_absorption_coefficients_at_reference_wavelength_by_layer: Float[
+        np.ndarray, " layer"
+    ],
     power_law_exponent: float,
-    wavelengths_in_cm: np.ndarray[NonnegativeValue],
+    wavelengths_in_cm: Float[np.ndarray, " wavelength"],
     reference_wavelength_in_microns: NonnegativeValue = 1.00,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+) -> tuple[
+    Float[np.ndarray, "wavelength layer"],
+    Float[np.ndarray, "wavelength layer"],
+    Float[np.ndarray, "wavelength layer"],
+]:
     reference_wavelength_in_cm: float = reference_wavelength_in_microns * 1e-4
 
-    power_law_multiplicative_factors: np.ndarray = (
+    power_law_multiplicative_factors: Float[np.ndarray, "wavelength 1"] = (
         (wavelengths_in_cm / reference_wavelength_in_cm) ** power_law_exponent
-    )[:, None]  # (n_wavelengths, n_layers)
+    )[:, None]  # TODO: check comment. (n_wavelengths, n_layers)
 
     return (
         cloud_forward_scattering_coefficients_at_reference_wavelength_by_layer
@@ -163,7 +175,7 @@ def calculate_power_law_cloud_two_stream_parameters_across_wavelengths(
         (PressureDimension,),
         (PressureDimension,),
         None,
-        # None,
+        None,
     ),
     result_dimensions=(
         (PressureDimension,),
@@ -172,11 +184,15 @@ def calculate_power_law_cloud_two_stream_parameters_across_wavelengths(
     ),
 )
 def calculate_power_law_cloud_two_stream_parameters_at_reference_wavelength(
-    cloud_optical_depths_at_reference_wavelength_by_layer: np.ndarray,
-    path_lengths_by_layer: np.ndarray,
+    cloud_optical_depths_at_reference_wavelength_by_layer: Float[np.ndarray, " layer"],
+    path_lengths_by_layer: Float[np.ndarray, " layer"],
     uniform_single_scattering_albedo: NormalizedValue,
     uniform_asymmetry_parameter: float = 0.0,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+) -> tuple[
+    Float[np.ndarray, " layer"],
+    Float[np.ndarray, " layer"],
+    Float[np.ndarray, " layer"],
+]:
     fraction_of_extinction_in_scattering: NormalizedValue = (
         uniform_single_scattering_albedo
     )
@@ -184,17 +200,21 @@ def calculate_power_law_cloud_two_stream_parameters_at_reference_wavelength(
         1 - uniform_single_scattering_albedo
     )
 
-    # forward scattering, backward scattering, absorption
-    cloud_extinction_coefficients_at_reference_wavelength_by_layer: np.ndarray = (
-        cloud_optical_depths_at_reference_wavelength_by_layer / path_lengths_by_layer
-    )
+    # TODO: check comment. forward scattering, backward scattering, absorption
+    cloud_extinction_coefficients_at_reference_wavelength_by_layer: Float[
+        np.ndarray, " layer"
+    ] = cloud_optical_depths_at_reference_wavelength_by_layer / path_lengths_by_layer
 
-    cloud_absorption_coefficients_at_reference_wavelength_by_layer: np.ndarray = (
+    cloud_absorption_coefficients_at_reference_wavelength_by_layer: Float[
+        np.ndarray, " layer"
+    ] = (
         cloud_extinction_coefficients_at_reference_wavelength_by_layer
         * fraction_of_extinction_in_absorption
     )
 
-    cloud_total_scattering_coefficients_at_reference_wavelength_by_layer: np.ndarray = (
+    cloud_total_scattering_coefficients_at_reference_wavelength_by_layer: Float[
+        np.ndarray, " layer"
+    ] = (
         cloud_extinction_coefficients_at_reference_wavelength_by_layer
         * fraction_of_extinction_in_scattering
     )
@@ -206,12 +226,16 @@ def calculate_power_law_cloud_two_stream_parameters_at_reference_wavelength(
         1 - uniform_asymmetry_parameter
     ) / 2
 
-    cloud_forward_scattering_coefficients_at_reference_wavelength_by_layer: np.ndarray = (
+    cloud_forward_scattering_coefficients_at_reference_wavelength_by_layer: Float[
+        np.ndarray, " layer"
+    ] = (
         fraction_of_scattering_in_forward_direction
         * cloud_total_scattering_coefficients_at_reference_wavelength_by_layer
     )
 
-    cloud_backward_scattering_coefficients_at_reference_wavelength_by_layer: np.ndarray = (
+    cloud_backward_scattering_coefficients_at_reference_wavelength_by_layer: Float[
+        np.ndarray, " layer"
+    ] = (
         fraction_of_scattering_in_backward_direction
         * cloud_total_scattering_coefficients_at_reference_wavelength_by_layer
     )
@@ -251,22 +275,32 @@ def calculate_power_law_cloud_two_stream_parameters_at_reference_wavelength(
     ),
 )
 def calculate_power_law_cloud_two_stream_parameters_across_wavelengths_with_wavelength_dependent_scattering(
-    cloud_forward_scattering_coefficients_at_reference_wavelength_by_layer: np.ndarray,
-    cloud_backward_scattering_coefficients_at_reference_wavelength_by_layer: np.ndarray,
-    cloud_absorption_coefficients_at_reference_wavelength_by_layer: np.ndarray,
+    cloud_forward_scattering_coefficients_at_reference_wavelength_by_layer: Float[
+        np.ndarray, " layer"
+    ],
+    cloud_backward_scattering_coefficients_at_reference_wavelength_by_layer: Float[
+        np.ndarray, " layer"
+    ],
+    cloud_absorption_coefficients_at_reference_wavelength_by_layer: Float[
+        np.ndarray, " layer"
+    ],
     power_law_exponent: float,
-    wavelengths_in_cm: np.ndarray[NonnegativeValue],
+    wavelengths_in_cm: Float[np.ndarray, " wavelength"],
     reference_wavelength_in_microns: NonnegativeValue = 1.00,
     single_scattering_albedo_at_reference_wavelength: NormalizedValue = 0.0,
     scattering_asymmetry_parameter_at_reference_wavelength: float = 0.0,
     single_scattering_albedo_log_wavelength_slope: float = 0.0,
     scattering_asymmetry_parameter_log_wavelength_slope: float = 0.0,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+) -> tuple[
+    Float[np.ndarray, "wavelength layer"],
+    Float[np.ndarray, "wavelength layer"],
+    Float[np.ndarray, "wavelength layer"],
+]:
     reference_wavelength_in_cm: float = reference_wavelength_in_microns * 1e-4
 
-    power_law_multiplicative_factors: np.ndarray = (
+    power_law_multiplicative_factors: Float[np.ndarray, "wavelength 1"] = (
         (wavelengths_in_cm / reference_wavelength_in_cm) ** power_law_exponent
-    )[:, None]  # (n_wavelengths, n_layers)
+    )[:, None]  # TODO: check comment. (n_wavelengths, n_layers)
 
     if (
         single_scattering_albedo_log_wavelength_slope == 0.0
@@ -281,54 +315,60 @@ def calculate_power_law_cloud_two_stream_parameters_across_wavelengths_with_wave
             * power_law_multiplicative_factors,
         )
 
-    wavelengths_in_microns: np.ndarray = wavelengths_in_cm * 1e4
-    log_wavelength_ratio: np.ndarray = np.log10(
+    wavelengths_in_microns: Float[np.ndarray, " wavelength"] = wavelengths_in_cm * 1e4
+    log_wavelength_ratio: Float[np.ndarray, " wavelength"] = np.log10(
         wavelengths_in_microns / reference_wavelength_in_microns
-    )  # (n_wavelengths,)
+    )  # TODO: check comment. (n_wavelengths,)
 
-    w0_by_wavelength: np.ndarray = (
+    w0_by_wavelength: Float[np.ndarray, " wavelength"] = (
         single_scattering_albedo_at_reference_wavelength
         + single_scattering_albedo_log_wavelength_slope * log_wavelength_ratio
-    )  # (n_wavelengths,)
-    w0_by_wavelength = np.clip(w0_by_wavelength, 0.0, 0.999)
+    )  # TODO: check comment. (n_wavelengths,)
+    w0_by_wavelength: Float[np.ndarray, " wavelength"] = np.clip(
+        w0_by_wavelength, 0.0, 0.999
+    )
 
-    g_by_wavelength: np.ndarray = (
+    g_by_wavelength: Float[np.ndarray, " wavelength"] = (
         scattering_asymmetry_parameter_at_reference_wavelength
         + scattering_asymmetry_parameter_log_wavelength_slope * log_wavelength_ratio
-    )  # (n_wavelengths,)
-    g_by_wavelength = np.clip(g_by_wavelength, -1.0, 1.0)
+    )  # TODO: check comment. (n_wavelengths,)
+    g_by_wavelength: Float[np.ndarray, " wavelength"] = np.clip(
+        g_by_wavelength, -1.0, 1.0
+    )
 
-    cloud_extinction_at_reference: np.ndarray = (
+    cloud_extinction_at_reference: Float[np.ndarray, " layer"] = (
         cloud_forward_scattering_coefficients_at_reference_wavelength_by_layer
         + cloud_backward_scattering_coefficients_at_reference_wavelength_by_layer
         + cloud_absorption_coefficients_at_reference_wavelength_by_layer
-    )  # (n_layers,)
+    )
 
-    cloud_extinction_by_wavelength: np.ndarray = (
+    cloud_extinction_by_wavelength: Float[np.ndarray, "wavelength layer"] = (
         cloud_extinction_at_reference[None, :] * power_law_multiplicative_factors
-    )  # (n_wavelengths, n_layers)
+    )  # TODO: check comment. (n_wavelengths, n_layers)
 
-    absorption_fraction_by_wavelength: np.ndarray = (1.0 - w0_by_wavelength)[
-        :, None
-    ]  # (n_wavelengths, 1)
-    scattering_fraction_by_wavelength: np.ndarray = w0_by_wavelength[:, None]
+    absorption_fraction_by_wavelength: Float[np.ndarray, "wavelength 1"] = (
+        1.0 - w0_by_wavelength
+    )[:, None]  # TODO: check comment. (n_wavelengths, 1)
+    scattering_fraction_by_wavelength: Float[np.ndarray, "wavelength 1"] = (
+        w0_by_wavelength[:, None]
+    )
 
-    forward_fraction_by_wavelength: np.ndarray = ((1.0 + g_by_wavelength) / 2.0)[
-        :, None
-    ]  # (n_wavelengths, 1)
-    backward_fraction_by_wavelength: np.ndarray = ((1.0 - g_by_wavelength) / 2.0)[
-        :, None
-    ]
+    forward_fraction_by_wavelength: Float[np.ndarray, "wavelength 1"] = (
+        (1.0 + g_by_wavelength) / 2.0
+    )[:, None]  # TODO: check comment. (n_wavelengths, 1)
+    backward_fraction_by_wavelength: Float[np.ndarray, "wavelength 1"] = (
+        (1.0 - g_by_wavelength) / 2.0
+    )[:, None]
 
-    absorption_coefficients: np.ndarray = (
+    absorption_coefficients: Float[np.ndarray, "wavelength layer"] = (
         cloud_extinction_by_wavelength * absorption_fraction_by_wavelength
     )
-    forward_scattering_coefficients: np.ndarray = (
+    forward_scattering_coefficients: Float[np.ndarray, "wavelength layer"] = (
         cloud_extinction_by_wavelength
         * scattering_fraction_by_wavelength
         * forward_fraction_by_wavelength
     )
-    backward_scattering_coefficients: np.ndarray = (
+    backward_scattering_coefficients: Float[np.ndarray, "wavelength layer"] = (
         cloud_extinction_by_wavelength
         * scattering_fraction_by_wavelength
         * backward_fraction_by_wavelength
@@ -345,7 +385,7 @@ def calculate_cloud_mixing_ratios_by_layer(
     log10_uniform_cloud_mixing_ratio: LogMixingRatioValue,
     cloud_top_log10_pressure: float,
     cloud_log10_thickness: float,
-    log10_pressures_by_level: np.ndarray,
+    log10_pressures_by_level: Float[Array | np.ndarray, " level"] | xr.DataArray,
 ):
     number_of_pressure_levels: int = len(log10_pressures_by_level)
     number_of_pressure_layers: int = number_of_pressure_levels - 1
@@ -363,7 +403,7 @@ def calculate_cloud_mixing_ratios_by_layer(
     cloud_top_index: int = int(cloud_top_level_fractional_index)
     cloud_bottom_index: int = int(cloud_bottom_level_fractional_index)
 
-    cloud_mixing_ratios_by_layer: np.ndarray = (
+    cloud_mixing_ratios_by_layer: Float[np.ndarray, " layer"] = (
         calculate_uniform_mixing_ratios_in_slab_multi_layer(
             slab_top_level_fractional_index=cloud_top_level_fractional_index,
             slab_top_level_index=cloud_top_index,
@@ -387,37 +427,43 @@ def calculate_cloud_mixing_ratios_by_layer(
 
 
 def calculate_cloud_number_densities_by_layer(
-    log10_uniform_cloud_mixing_ratio: LogMixingRatioValue,
+    uniform_log10_mixing_ratio: LogMixingRatioValue,
     cloud_top_log10_pressure: float,
     cloud_log10_thickness: float,
-    log10_pressures_by_level: np.ndarray,
-    total_gas_number_density_by_layer: np.ndarray,
-):
-    cloud_mixing_ratios_by_layer: np.ndarray = calculate_cloud_mixing_ratios_by_layer(
-        log10_uniform_cloud_mixing_ratio=log10_uniform_cloud_mixing_ratio,
-        cloud_top_log10_pressure=cloud_top_log10_pressure,
-        cloud_log10_thickness=cloud_log10_thickness,
-        log10_pressures_by_level=log10_pressures_by_level,
+    log10_pressures_by_level: Float[Array | np.ndarray, " level"] | xr.DataArray,
+    total_number_densities_by_layer: Float[np.ndarray, " layer"],
+) -> Float[np.ndarray, " layer"]:
+    cloud_mixing_ratios_by_layer: Float[np.ndarray, " layer"] = (
+        calculate_cloud_mixing_ratios_by_layer(
+            log10_uniform_cloud_mixing_ratio=uniform_log10_mixing_ratio,
+            cloud_top_log10_pressure=cloud_top_log10_pressure,
+            cloud_log10_thickness=cloud_log10_thickness,
+            log10_pressures_by_level=log10_pressures_by_level,
+        )
     )
 
-    cloud_number_density_by_layer: np.ndarray = (
+    cloud_number_densities_by_layer: Float[np.ndarray, " layer"] = (
         cloud_mixing_ratios_by_layer / (1 - cloud_mixing_ratios_by_layer)
-    ) * total_gas_number_density_by_layer
+    ) * total_number_densities_by_layer
 
-    return cloud_number_density_by_layer
+    return cloud_number_densities_by_layer
 
 
 @jax.jit
 def compute_cloud_log_normal_particle_distribution_opacities(
     cloud_particle_number_densities,
     cloud_particles_mean_radii,
-    log_cloud_particles_distribution_std,  # assuming same units as mean radius
+    log_cloud_particles_distribution_std,  # TODO: check comment. assuming same units as mean radius
     cloud_particles_radii_bin_widths,
     cloud_particles_radii,
     clouds_absorption_opacities,
     clouds_scattering_opacities,
     clouds_particles_asymmetry_parameters,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+) -> tuple[
+    Float[Array, "layer cloud_wavelength"],
+    Float[Array, "layer cloud_wavelength"],
+    Float[Array, "layer cloud_wavelength"],
+]:
     r"""This function reimplements calc_cloud_opas from fortran_radtrans_core.f90 in JAX.
     This is the petitRADTRANS implementation with minor changes to use
     number densities instead of mass densities.
@@ -455,7 +501,7 @@ def compute_cloud_log_normal_particle_distribution_opacities(
 
     diff = jnp.log(cloud_particles_radii[:, None, None] / cloud_particles_mean_radii)
 
-    dn_dr = (  # (n_radii, n_layers, n_clouds)
+    dn_dr = (  # TODO: check comment. (n_radii, n_layers, n_clouds)
         cloud_particle_number_densities[None, :, None]
         / (
             cloud_particles_radii[:, None, None]
@@ -465,7 +511,7 @@ def compute_cloud_log_normal_particle_distribution_opacities(
         * jnp.exp(-(diff**2) / (2.0 * log_cloud_particles_distribution_std**2))
     )
 
-    # (n_radii, n_layers, n_clouds, n_wavelengths)
+    # TODO: check comment. (n_radii, n_layers, n_clouds, n_wavelengths)
     integrand_absorption = (
         dn_dr[:, :, :, None] * clouds_absorption_opacities[:, None, None, :]
     )
@@ -488,13 +534,13 @@ def compute_cloud_log_normal_particle_distribution_opacities(
     # ADA: sum over axes 0 (n_radii) and 3 (n_clouds)
     cloud_absorption_opacities = jnp.sum(
         integrand_absorption * widths, axis=(0, 2)
-    )  # (n_wavelengths, n_layers)
+    )  # TODO: check comment. (n_wavelengths, n_layers)
     cloud_forward_scattering_opacities = jnp.sum(
         integrand_forward_scattering * widths, axis=(0, 2)
-    )  # (n_wavelengths, n_layers)
+    )  # TODO: check comment. (n_wavelengths, n_layers)
     cloud_backward_scattering_opacities = jnp.sum(
         integrand_backward_scattering * widths, axis=(0, 2)
-    )  # (n_wavelengths, n_layers)
+    )  # TODO: check comment. (n_wavelengths, n_layers)
 
     return (
         cloud_forward_scattering_opacities,
@@ -516,9 +562,13 @@ if __name__ == "__main__":
     crystalline_Na2S_filepath: Path = clouds_directory / "cloud_reference_data.nc"
 
     cloud_datatree: xr.DataTree = xr.open_datatree(crystalline_Na2S_filepath)
-    cloud_dataset: xr.Dataset = cloud_datatree["crystalline_Na2S_Mie"].to_dataset()
+    cloud_dataset: DatasetWithDimensions["particle_radius wavelength"] = cloud_datatree[
+        "crystalline_Na2S_Mie"
+    ].to_dataset()
 
-    test_forward_model_gas_number_densities: xr.DataArray = (
+    test_forward_model_gas_number_densities: DataArrayWithDimensions[
+        "species pressure"
+    ] = (
         test_forward_model_datatree["atmospheric_structure_by_layer"][
             "gas_number_densities"
         ]
@@ -526,15 +576,19 @@ if __name__ == "__main__":
         .to_dataarray(dim="species")
     )
 
-    pressures_by_layer: xr.DataArray = test_forward_model_datatree[
-        "atmospheric_structure_by_layer"
-    ]["vertical_structure"].pressures_by_layer
+    pressures_by_layer: DataArrayWithDimensions[" pressure"] = (
+        test_forward_model_datatree["atmospheric_structure_by_layer"][
+            "vertical_structure"
+        ].pressures_by_layer
+    )
 
-    log10_pressures_by_layer: xr.DataArray = test_forward_model_datatree[
-        "atmospheric_structure_by_layer"
-    ]["vertical_structure"].log_pressures_by_layer
+    log10_pressures_by_layer: DataArrayWithDimensions[" pressure"] = (
+        test_forward_model_datatree["atmospheric_structure_by_layer"][
+            "vertical_structure"
+        ].log_pressures_by_layer
+    )
 
-    log10_pressures_by_level: xr.DataArray = np.log10(
+    log10_pressures_by_level: DataArrayWithDimensions[" pressure"] = np.log10(
         test_forward_model_datatree["temperature_profile_by_level"].pressure
     )
 
@@ -569,30 +623,36 @@ if __name__ == "__main__":
         cloud_bottom_index: int = int(cloud_bottom_level_fractional_index)
 
         if cloud_bottom_index == cloud_top_index:
-            test_cloud_mixing_ratio_array: np.ndarray = calculate_uniform_mixing_ratios_in_slab_single_layer(
-                slab_top_level_fractional_index=test_cloud_top_level_fractional_index,
-                slab_bottom_level_fractional_index=cloud_bottom_level_fractional_index,
-                uniform_mixing_ratio=test_cloud_mixing_ratio,
-                number_of_pressure_layers=number_of_pressure_layers,
+            test_cloud_mixing_ratio_array: Float[np.ndarray, " layer"] = (
+                calculate_uniform_mixing_ratios_in_slab_single_layer(
+                    slab_top_level_fractional_index=test_cloud_top_level_fractional_index,
+                    slab_bottom_level_fractional_index=cloud_bottom_level_fractional_index,
+                    uniform_mixing_ratio=test_cloud_mixing_ratio,
+                    number_of_pressure_layers=number_of_pressure_layers,
+                )
             )
 
         else:
-            test_cloud_mixing_ratio_array: np.ndarray = calculate_uniform_mixing_ratios_in_slab_multi_layer(
-                slab_top_level_fractional_index=test_cloud_top_level_fractional_index,
-                slab_top_level_index=cloud_top_index,
-                slab_bottom_level_fractional_index=cloud_bottom_level_fractional_index,
-                slab_bottom_level_index=cloud_bottom_index,
-                uniform_mixing_ratio=test_cloud_mixing_ratio,
-                number_of_pressure_layers=number_of_pressure_layers,
+            test_cloud_mixing_ratio_array: Float[np.ndarray, " layer"] = (
+                calculate_uniform_mixing_ratios_in_slab_multi_layer(
+                    slab_top_level_fractional_index=test_cloud_top_level_fractional_index,
+                    slab_top_level_index=cloud_top_index,
+                    slab_bottom_level_fractional_index=cloud_bottom_level_fractional_index,
+                    slab_bottom_level_index=cloud_bottom_index,
+                    uniform_mixing_ratio=test_cloud_mixing_ratio,
+                    number_of_pressure_layers=number_of_pressure_layers,
+                )
             )
 
-        test_cloud_mixing_ratios_by_layer: xr.DataArray = xr.DataArray(
-            test_cloud_mixing_ratio_array,
-            dims=log10_pressures_by_layer.dims,
-            coords=log10_pressures_by_layer.coords,
+        test_cloud_mixing_ratios_by_layer: DataArrayWithDimensions[" pressure"] = (
+            xr.DataArray(
+                test_cloud_mixing_ratio_array,
+                dims=log10_pressures_by_layer.dims,
+                coords=log10_pressures_by_layer.coords,
+            )
         )
 
-        test_cloud_number_density: xr.DataArray = (
+        test_cloud_number_density: DataArrayWithDimensions[" pressure"] = (
             test_cloud_mixing_ratios_by_layer / (1 - test_cloud_mixing_ratios_by_layer)
         ) * test_forward_model_gas_number_densities.sum("species")
 
@@ -621,7 +681,9 @@ if __name__ == "__main__":
     print(f"{cloud_forward_scattering_opacities=}")
     print(f"{cloud_backward_scattering_opacities=}")
 
-    cloud_absorption_opacity_dataarray: xr.DataArray = xr.DataArray(
+    cloud_absorption_opacity_dataarray: DataArrayWithDimensions[
+        "pressure wavelength"
+    ] = xr.DataArray(
         cloud_absorption_opacities,
         dims=("pressure", "wavelength"),
         coords={"pressure": pressures_by_layer, "wavelength": cloud_dataset.wavelength},
@@ -631,7 +693,9 @@ if __name__ == "__main__":
         current_directory / "cloud_absorption_opacities.nc"
     )
 
-    cloud_forward_scattering_opacity_dataarray: xr.DataArray = xr.DataArray(
+    cloud_forward_scattering_opacity_dataarray: DataArrayWithDimensions[
+        "pressure wavelength"
+    ] = xr.DataArray(
         cloud_forward_scattering_opacities,
         dims=("pressure", "wavelength"),
         coords={"pressure": pressures_by_layer, "wavelength": cloud_dataset.wavelength},
@@ -641,7 +705,9 @@ if __name__ == "__main__":
         current_directory / "cloud_forward_scattering_opacities.nc"
     )
 
-    cloud_backward_scattering_opacity_dataarray: xr.DataArray = xr.DataArray(
+    cloud_backward_scattering_opacity_dataarray: DataArrayWithDimensions[
+        "pressure wavelength"
+    ] = xr.DataArray(
         cloud_backward_scattering_opacities,
         dims=("pressure", "wavelength"),
         coords={"pressure": pressures_by_layer, "wavelength": cloud_dataset.wavelength},

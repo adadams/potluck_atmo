@@ -1,10 +1,13 @@
 import numpy as np
 import xarray as xr
 
+from potluck.basic_types import DataArrayWithDimensions, DatasetWithDimensions
+
 
 def correct_data_for_flux_calibration(
-    data: xr.Dataset, flux_calibration_factors: dict[str, float]
-) -> xr.Dataset:
+    data: DatasetWithDimensions[" wavelength"],
+    flux_calibration_factors: dict[str, float],
+) -> DatasetWithDimensions[" wavelength"]:
     for spectral_group, flux_calibration_factor in flux_calibration_factors.items():
         data["emission_flux"] = xr.where(
             data.spectral_group == spectral_group,
@@ -16,16 +19,21 @@ def correct_data_for_flux_calibration(
 
 
 def generate_flux_scaling_factors(
-    data: xr.Dataset, flux_calibration_factors: dict[str, float]
-) -> xr.DataArray:
-    flux_calibration_factors_as_dataarray: xr.DataArray = xr.DataArray(
-        np.ones_like(data.emission_flux.values),
-        coords=data.emission_flux.coords,
-        dims=data.emission_flux.dims,
+    data: DatasetWithDimensions[" wavelength"],
+    flux_calibration_factors: dict[str, float],
+) -> DataArrayWithDimensions[" wavelength"]:
+    flux_calibration_factors_as_dataarray: DataArrayWithDimensions[" wavelength"] = (
+        xr.DataArray(
+            np.ones_like(data.emission_flux.values),
+            coords=data.emission_flux.coords,
+            dims=data.emission_flux.dims,
+        )
     )
 
     for spectral_group, calibration_factor in flux_calibration_factors.items():
-        flux_calibration_factors_as_dataarray: xr.DataArray = xr.where(
+        flux_calibration_factors_as_dataarray: DataArrayWithDimensions[
+            " wavelength"
+        ] = xr.where(
             data.spectral_group == spectral_group,
             1 + calibration_factor,
             flux_calibration_factors_as_dataarray,
@@ -35,15 +43,18 @@ def generate_flux_scaling_factors(
 
 
 def adjust_model_for_flux_calibration(
-    model: xr.DataArray, flux_calibration_factors: dict[str, float]
-) -> xr.DataArray:
-    calibrated_model: xr.DataArray = model.copy()
+    model_fluxes: DataArrayWithDimensions[" wavelength"],
+    flux_calibration_factors: dict[str, float],
+) -> DataArrayWithDimensions[" wavelength"]:
+    calibrated_model_fluxes: DataArrayWithDimensions[" wavelength"] = (
+        model_fluxes.copy()
+    )
 
     for spectral_group, flux_calibration_factor in flux_calibration_factors.items():
-        calibrated_model: xr.DataArray = xr.where(
-            calibrated_model.spectral_group == spectral_group,
-            calibrated_model * (1 + flux_calibration_factor),
-            calibrated_model,
+        calibrated_model_fluxes: DataArrayWithDimensions[" wavelength"] = xr.where(
+            calibrated_model_fluxes.spectral_group == spectral_group,
+            calibrated_model_fluxes * (1 + flux_calibration_factor),
+            calibrated_model_fluxes,
         )
 
-    return calibrated_model
+    return calibrated_model_fluxes
