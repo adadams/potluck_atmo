@@ -3,7 +3,7 @@ from dataclasses import dataclass, field
 from functools import partial, reduce, wraps
 from inspect import signature
 from pathlib import Path
-from typing import Any, Final, NamedTuple, Optional, Protocol, TypeAlias
+from typing import Any, Final, Protocol, TypeAlias
 
 import numpy as np
 import pint_xarray
@@ -61,7 +61,8 @@ a(
 """
 
 
-class NamesAndDimensionalities(NamedTuple):
+@dataclass(frozen=True)
+class NamesAndDimensionalities:
     dimension_names: XarrayDimension
     dimensionalities: DimensionAnnotation
 
@@ -69,8 +70,8 @@ class NamesAndDimensionalities(NamedTuple):
 def separate_argument_dimension_into_names_and_dimensions(
     arguments_dimensions_set: ArgumentDimensionType,
 ) -> NamesAndDimensionalities:
-    arguments_dimensions_names: list[Optional[XarrayDimension]] = []
-    arguments_dimensions_dimensions: list[Optional[DimensionAnnotation]] = []
+    arguments_dimensions_names: list[XarrayDimension | None] = []
+    arguments_dimensions_dimensions: list[DimensionAnnotation | None] = []
 
     for argument_dimensions_set in arguments_dimensions_set:
         if argument_dimensions_set:
@@ -115,17 +116,25 @@ class Dimensionalize:
     _result_dimensionality: DimensionAnnotation = field(init=False)
 
     def __post_init__(self):
-        self._argument_dimension_names, self._argument_dimensionality = (
+        argument_names_and_dimensionalities: NamesAndDimensionalities = (
             separate_argument_dimension_into_names_and_dimensions(
                 self.argument_dimensions
             )
         )
+        self._argument_dimension_names = (
+            argument_names_and_dimensionalities.dimension_names
+        )
+        self._argument_dimensionality = (
+            argument_names_and_dimensionalities.dimensionalities
+        )
 
-        self._result_dimension_names, self._result_dimensionality = (
+        result_names_and_dimensionalities: NamesAndDimensionalities = (
             separate_argument_dimension_into_names_and_dimensions(
                 self.result_dimensions
             )
         )
+        self._result_dimension_names = result_names_and_dimensionalities.dimension_names
+        self._result_dimensionality = result_names_and_dimensionalities.dimensionalities
 
         self.vectorizable: bool = True
 
@@ -150,7 +159,7 @@ def call_meshgrid_on_xarray(
     xarray_structure_y: xr.DataArray,
     **meshgrid_kwargs,
 ):
-    # assumes xarray_structure_x and xarray_structure_y each have one dimension
+    # TODO: check comment. assumes xarray_structure_x and xarray_structure_y each have one dimension
     # that are distinct
     if not isinstance(xarray_structure_x, xr.DataArray) or not isinstance(
         xarray_structure_y, xr.DataArray
@@ -172,7 +181,7 @@ def call_meshgrid_on_xarray(
 
 
 # TODO: can we use this to define our structural types? xarray datasets would be one
-#       possible implementation of the protocol. The types would describe the physical
+# TODO: check comment.       possible implementation of the protocol. The types would describe the physical
 #       nature of the variables (e.g. do they represent pressure, temperature, wavelength, etc.),
 #       and potentially the shapes of the inputs vs. outputs. Not specific shapes, just for example
 #       whether the function preserves the shape of the input.
@@ -199,9 +208,9 @@ def set_result_name_and_units(
                     "All elements must be of type xarray DataArray. ",
                     "This may be because the wrapped function is not returning a tuple of dataarrays.",
                 )
-            # as in the result of a function that returns a tuple of dataarrays
+            # TODO: check comment. as in the result of a function that returns a tuple of dataarrays
 
-            # check that the length of new_name and units are the same as the length of the tuple
+            # TODO: check comment. check that the length of new_name and units are the same as the length of the tuple
             if len(result_names) != len(units) != len(result):
                 raise ValueError(
                     "The number of variable names and units for the result of the function must be the same."
@@ -293,7 +302,7 @@ def convert_units(
         )
 
 
-# Generator of an empty tuple, purely for clarity of purpose.
+# TODO: check comment. Generator of an empty tuple, purely for clarity of purpose.
 def set_dimensionless_quantity() -> tuple:
     return tuple()
 
@@ -340,7 +349,7 @@ def save_xarray_outputs_to_file(
     return wrapper
 
 
-# Below is some borrowing of xarray-specific functional code from a different project:
+# TODO: check comment. Below is some borrowing of xarray-specific functional code from a different project:
 
 
 def get_getter_from_dataset(variable_name: str) -> Callable[[xr.Dataset], xr.DataArray]:
@@ -351,7 +360,7 @@ def apply_to_variable(
     function: Callable[[xr.DataArray], xr.DataArray],
     variable_name: str,
     dataset: xr.Dataset,
-    result_variable_name: str = None,
+    result_variable_name: str | None = None,
 ) -> xr.DataArray:
     result = function(get_getter_from_dataset(variable_name))(dataset=dataset)
 

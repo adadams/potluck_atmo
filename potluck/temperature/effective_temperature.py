@@ -4,23 +4,30 @@ import jax.numpy as jnp
 import numpy as np
 import xarray as xr
 
-from potluck.basic_types import NonnegativeValue, TemperatureValue
+from potluck.basic_types import (
+    DataArrayWithDimensions,
+    NonnegativeValue,
+    TemperatureValue,
+)
 from potluck.constants_and_conversions import STEFAN_BOLTZMANN_CONSTANT_IN_CGS
 from potluck.spectrum.wavelength import calculate_spectrally_integrated_flux
 
 
 def calculate_effective_temperature(
-    emission_flux_density: xr.DataArray, minimum_emission_flux: float = 1e-60
+    emitted_fluxes: DataArrayWithDimensions[" wavelength"],
+    minimum_emission_flux: float = 1e-60,
 ):
     start_time: float = time()
-    emission_flux_density_as_array: np.ndarray = emission_flux_density  # .values
+    emission_flux_density_as_array: DataArrayWithDimensions[" wavelength"] = (
+        emitted_fluxes
+    )
     end_time: float = time()
     print(
         f"Time to convert emission flux density to numpy view: {end_time - start_time}"
     )
 
     start_time: float = time()
-    emission_flux_density_as_array: np.ndarray = xr.where(
+    emission_flux_density_as_array: DataArrayWithDimensions[" wavelength"] = xr.where(
         emission_flux_density_as_array > minimum_emission_flux,
         emission_flux_density_as_array,
         0.0,
@@ -28,10 +35,10 @@ def calculate_effective_temperature(
     end_time: float = time()
     print(f"Time to mask emission flux density: {end_time - start_time}")
 
-    wavelengths: np.ndarray = emission_flux_density.wavelength  # .values
+    wavelengths: DataArrayWithDimensions[" wavelength"] = emitted_fluxes.wavelength
 
     start_time: float = time()
-    wavelength_bin_widths: np.ndarray = xr.apply_ufunc(
+    wavelength_bin_widths: DataArrayWithDimensions[" wavelength"] = xr.apply_ufunc(
         np.diff,
         wavelengths,
         input_core_dims=[["wavelength"]],
@@ -46,11 +53,11 @@ def calculate_effective_temperature(
         data=wavelengths[1:] - wavelength_bin_widths / 2,
     )
 
-    wavelength_bin_widths: xr.DataArray = wavelength_bin_widths.assign_coords(
-        wavelength=new_wavelengths
+    wavelength_bin_widths: DataArrayWithDimensions[" wavelength"] = (
+        wavelength_bin_widths.assign_coords(wavelength=new_wavelengths)
     )
 
-    mid_bin_emission_flux_density: np.ndarray = (
+    mid_bin_emission_flux_density: DataArrayWithDimensions[" wavelength"] = (
         emission_flux_density_as_array.isel(wavelength=slice(1, None)).assign_coords(
             wavelength=new_wavelengths
         )
@@ -90,14 +97,15 @@ def calculate_effective_temperature(
 
 
 def calculate_effective_temperature_with_jax(
-    emission_flux_density: xr.DataArray, minimum_emission_flux: float = 1e-60
+    emitted_fluxes: DataArrayWithDimensions[" wavelength"],
+    minimum_emission_flux: float = 1e-60,
 ) -> TemperatureValue:
-    masked_emission_flux_density: xr.DataArray = emission_flux_density.where(
-        emission_flux_density > minimum_emission_flux, 0.0
+    masked_emission_flux_density: DataArrayWithDimensions[" wavelength"] = (
+        emitted_fluxes.where(emitted_fluxes > minimum_emission_flux, 0.0)
     )
 
-    spectrally_integrated_flux: xr.DataArray = calculate_spectrally_integrated_flux(
-        masked_emission_flux_density
+    spectrally_integrated_flux: DataArrayWithDimensions[" wavelength"] = (
+        calculate_spectrally_integrated_flux(masked_emission_flux_density)
     )
 
     bolometric_flux: float = float(jnp.sum(spectrally_integrated_flux.data))

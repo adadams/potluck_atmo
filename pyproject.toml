@@ -6,13 +6,53 @@ build-backend = "setuptools.build_meta"
 name = "potluck"
 version = "0.1.0"
 description = "Atmospheric modeling and retrieval tools"
+authors = [{ name = "Arthur Adams" }]
 dependencies = [
-    "jax",
-    "xarray",
-    "msgspec",
-    "h5netcdf"
+    "numpy>=2.0",
+    "scipy>=1.15",
+    "xarray>=2025.7",
+    "h5netcdf>=1.3",
+    "jax>=0.6",
+    "jaxtyping>=0.3",
+    "msgspec>=0.19",
+    "pint>=0.24",
+    "pint-xarray>=0.5",
+    "decopatch>=1.4",
+    "spectres>=2.2",
+]
+
+[project.optional-dependencies]
+retrieval = [
+    "nautilus-sampler>=1.0.5",
+    "mpi4py>=4.0",
+]
+analysis = [
+    "matplotlib>=3.10",
+    "corner>=2.2",
+    "h5py>=3.12",
+    "pandas>=2.2",
+]
+# Building opacity catalogs: pyROX for the line-by-line cross-sections, h5py for its
+# output files (potluck.opacities.calculate_pyrox_crosssections and
+# combine_pyrox_transition_outputs).
+opacities = [
+    "pyROX @ git+https://github.com/samderegt/pyROX",
+    "h5py>=3.12",
+]
+docs = [
+    "sphinx",
+    "sphinx-autodoc-typehints",
 ]
 
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["potluck*"]
+[tool.ruff.lint]
+# jaxtyping shape strings such as Float[Array, "wavelength layer"] are not Python
+# expressions, so they would be flagged as syntax errors in forward annotations.
+# Single-dimension strings carry a leading space (" node") for the same reason.
+ignore = ["F722"]
+
+[tool.ruff.lint.isort]
+# A clone of pyROX sits (gitignored) in the repository root.
+known-third-party = ["pyROX"]

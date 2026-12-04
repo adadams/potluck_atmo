@@ -1,0 +1,19 @@
+# Machine-specific paths and settings, read by generate_case_directory (--machine).
+# Copy this file, fill in your own values, and keep it out of version control.
+
+[machines.example_cluster]
+gas_opacity_catalog_directory = "/path/to/opacity/catalogs"
+case_directory_base = "/path/to/case/directories"
+scratch_directory_base = "/path/to/scratch"
+slurm_account = "your_account"
+slurm_partition = "your_partition"
+mail_user = "you@example.org"
+# Read by calculate_pyrox_crosssections.
+line_list_directory = "/path/to/line_lists"
+crosssection_directory = "/path/to/pyrox_outputs"
+environment_setup = """
+module purge
+module load openmpi
+source /path/to/miniforge3/bin/activate potluck
+export PYTHONPATH=$PYTHONPATH:/path/to/potluck
+"""

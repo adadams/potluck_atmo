@@ -1,8 +1,13 @@
-from typing import NamedTuple
+from dataclasses import dataclass
 
-import numpy as np
+from potluck.basic_types import DataArrayWithDimensions
 
 
-class TwoStreamScatteringCoefficients(NamedTuple):
-    forward_scattering_coefficients: np.ndarray[np.float64]
-    backward_scattering_coefficients: np.ndarray[np.float64]
+@dataclass(frozen=True)
+class TwoStreamScatteringCoefficients:
+    forward_scattering_coefficients: DataArrayWithDimensions[
+        "species wavelength pressure"
+    ]
+    backward_scattering_coefficients: DataArrayWithDimensions[
+        "species wavelength pressure"
+    ]

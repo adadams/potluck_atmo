@@ -1,14 +1,16 @@
 from dataclasses import dataclass, field
-from typing import Final, Tuple
+from typing import Final
 
 import jax
 import jax.numpy as jnp
 import xarray as xr
 from jax import Array
+from jaxtyping import Float
 
 from potluck.basic_functional_tools import interleave_with_jax as interleave
 from potluck.basic_types import (
     CosineAngleDimension,
+    DataArrayWithDimensions,
     PressureDimension,
     WavelengthDimension,
 )
@@ -16,7 +18,7 @@ from potluck.xarray_functional_wrappers import Dimensionalize, set_result_name_a
 
 jax.config.update("jax_enable_x64", True)
 
-STREAM_COSINE_ANGLES: Final[Array] = jnp.array(
+STREAM_COSINE_ANGLES: Final[Float[Array, " cosine_angle"]] = jnp.array(
     [
         0.0446339553,
         0.1443662570,
@@ -30,7 +32,7 @@ STREAM_COSINE_ANGLES: Final[Array] = jnp.array(
     dtype=jnp.float64,
 )
 
-STREAM_WEIGHTS: Final[Array] = jnp.array(
+STREAM_WEIGHTS: Final[Float[Array, " cosine_angle"]] = jnp.array(
     [
         0.0032951914,
         0.0178429027,
@@ -44,48 +46,45 @@ STREAM_WEIGHTS: Final[Array] = jnp.array(
     dtype=jnp.float64,
 )
 
-stream_cosine_angles_as_dataarray: xr.DataArray = xr.DataArray(
-    data=STREAM_COSINE_ANGLES,
-    dims=["cosine_angle"],
-    coords={"cosine_angle": STREAM_COSINE_ANGLES},
-    attrs={"units": "dimensionless"},
+stream_cosine_angles_as_dataarray: DataArrayWithDimensions[" cosine_angle"] = (
+    xr.DataArray(
+        data=STREAM_COSINE_ANGLES,
+        dims=["cosine_angle"],
+        coords={"cosine_angle": STREAM_COSINE_ANGLES},
+        attrs={"units": "dimensionless"},
+    )
 )
 
-stream_weights_as_dataarray: xr.DataArray = xr.DataArray(
+stream_weights_as_dataarray: DataArrayWithDimensions[" cosine_angle"] = xr.DataArray(
     data=STREAM_WEIGHTS,
     dims=["cosine_angle"],
     coords={"cosine_angle": STREAM_COSINE_ANGLES},
     attrs={"units": "dimensionless"},
 )
 
-bottom_layer: Tuple[slice, slice] = (slice(None, None), slice(-1, None))
-top_layer: Tuple[slice, slice] = (slice(None), slice(0, 1))
-upper_edges: Tuple[slice, slice] = (slice(None, None), slice(1, None))
-lower_edges: Tuple[slice, slice] = (slice(None, None), slice(None, -1))
+bottom_layer: tuple[slice, slice] = (slice(None, None), slice(-1, None))
+top_layer: tuple[slice, slice] = (slice(None), slice(0, 1))
+upper_edges: tuple[slice, slice] = (slice(None, None), slice(1, None))
+lower_edges: tuple[slice, slice] = (slice(None, None), slice(None, -1))
 
 
-###############################################################################
-############################ Main callable function. ##########################
-###############################################################################
-
-
+# TODO: docstring (no description yet).
 @dataclass
 class RTToon1989Inputs:
-    # These remain as xr.DataArray to bridge with the xarray_functional_wrappers.
-    # The jax.jit'ed RT_Toon1989 function will receive Array directly from apply_ufunc.
-    thermal_intensity: xr.DataArray
-    delta_thermal_intensity: xr.DataArray
-    scattering_asymmetry_parameter: xr.DataArray
-    single_scattering_albedo: xr.DataArray
-    optical_depth: xr.DataArray
-    stream_cosine_angles: xr.DataArray = field(
+    thermal_intensity: DataArrayWithDimensions["wavelength pressure"]
+    delta_thermal_intensity: DataArrayWithDimensions["wavelength pressure"]
+    scattering_asymmetry_parameter: DataArrayWithDimensions["wavelength pressure"]
+    single_scattering_albedo: DataArrayWithDimensions["wavelength pressure"]
+    optical_depth: DataArrayWithDimensions["wavelength pressure"]
+    stream_cosine_angles: DataArrayWithDimensions[" cosine_angle"] = field(
         default_factory=lambda: stream_cosine_angles_as_dataarray.copy()
     )
-    stream_weights: xr.DataArray = field(
+    stream_weights: DataArrayWithDimensions[" cosine_angle"] = field(
         default_factory=lambda: stream_weights_as_dataarray.copy()
     )
 
 
+# TODO: docstring (no description yet).
 @set_result_name_and_units(
     result_names="emitted_twostream_flux", units="erg s^-1 cm^-3"
 )
@@ -103,14 +102,14 @@ class RTToon1989Inputs:
 )
 @jax.jit
 def RT_Toon1989(
-    thermal_intensity: Array,
-    delta_thermal_intensity: Array,
-    scattering_asymmetry_parameter: Array,
-    single_scattering_albedo: Array,
-    optical_depth: Array,
-    stream_cosine_angles: Array,
-    stream_weights: Array,
-) -> Array:
+    thermal_intensity: Float[Array, "wavelength layer"],
+    delta_thermal_intensity: Float[Array, "wavelength layer"],
+    scattering_asymmetry_parameter: Float[Array, "wavelength layer"],
+    single_scattering_albedo: Float[Array, "wavelength layer"],
+    optical_depth: Float[Array, "wavelength layer"],
+    stream_cosine_angles: Float[Array, " cosine_angle"],
+    stream_weights: Float[Array, " cosine_angle"],
+) -> Float[Array, " wavelength"]:
     terms_for_DSolver, (lamda, gama) = calculate_terms_for_DSolver(
         optical_depth,
         single_scattering_albedo,
@@ -119,7 +118,7 @@ def RT_Toon1989(
         delta_thermal_intensity,
     )
 
-    terms_for_DTRIDGL = DSolver_subroutine(*terms_for_DSolver)
+    terms_for_DTRIDGL = DSolver_subroutine(*terms_for_DSolver, optical_depth)
 
     xki_terms = DTRIDGL_subroutine(*terms_for_DTRIDGL)
 
@@ -137,7 +136,6 @@ def RT_Toon1989(
     )
 
 
-###############################################################################
 """
 @dataclass
 class DsolverInputs:
@@ -153,61 +151,93 @@ class DsolverInputs:
 """
 
 
+# TODO: docstring (no description yet).
 @jax.jit
 def calculate_terms_for_DSolver(
-    optical_depth: Array,
-    single_scattering_albedo: Array,
-    scattering_asymmetry_parameter: Array,
-    thermal_intensity: Array,
-    delta_thermal_intensity: Array,
+    optical_depth: Float[Array, "wavelength layer"],
+    single_scattering_albedo: Float[Array, "wavelength layer"],
+    scattering_asymmetry_parameter: Float[Array, "wavelength layer"],
+    thermal_intensity: Float[Array, "wavelength layer"],
+    delta_thermal_intensity: Float[Array, "wavelength layer"],
     mu_1: float = 0.5,
-) -> Tuple[
-    Tuple[Array, Array, Array, Array, Array, Array, Array, Array],
-    Tuple[Array, Array, Array],
+) -> tuple[
+    tuple[
+        Float[Array, "wavelength layer"],
+        Float[Array, "wavelength layer"],
+        Float[Array, "wavelength layer"],
+        Float[Array, "wavelength layer"],
+        Float[Array, "wavelength layer"],
+        Float[Array, "wavelength 1"],
+        Float[Array, "wavelength 1"],
+        Float[Array, "wavelength layer"],
+    ],
+    tuple[Float[Array, "wavelength layer"], Float[Array, "wavelength layer"]],
 ]:
-    tau: Array = optical_depth
-    w0: Array = single_scattering_albedo
-    g: Array = scattering_asymmetry_parameter
+    tau: Float[Array, "wavelength layer"] = optical_depth
+    w0: Float[Array, "wavelength layer"] = single_scattering_albedo
+    g: Float[Array, "wavelength layer"] = scattering_asymmetry_parameter
     tbfrac: float = 1.0
 
-    thermal_intensity_at_TOA: Array = (
+    thermal_intensity_at_TOA: Float[Array, "wavelength 1"] = (
         thermal_intensity[top_layer] - delta_thermal_intensity[top_layer] / 2.0
     )
-    thermal_intensity_at_base: Array = (
+    thermal_intensity_at_base: Float[Array, "wavelength 1"] = (
         thermal_intensity[bottom_layer] + delta_thermal_intensity[bottom_layer] / 2.0
     )
 
-    alpha: Array = jnp.sqrt((1.0 - w0) / (1.0 - w0 * g))
-    lamda: Array = alpha * (1.0 - w0 * g) / mu_1
-    gama: Array = (1.0 - alpha) / (1.0 + alpha)
-    term: Array = 1.0 / (2.0 * (1.0 - w0 * g))
+    alpha: Float[Array, "wavelength layer"] = jnp.sqrt((1.0 - w0) / (1.0 - w0 * g))
+    lamda: Float[Array, "wavelength layer"] = alpha * (1.0 - w0 * g) / mu_1
+    gama: Float[Array, "wavelength layer"] = (1.0 - alpha) / (1.0 + alpha)
+    term: Float[Array, "wavelength layer"] = 1.0 / (2.0 * (1.0 - w0 * g))
 
-    dti_by_tau_x_term: Array = delta_thermal_intensity / tau * term
+    dti_by_tau_x_term: Float[Array, "wavelength layer"] = (
+        delta_thermal_intensity / tau * term
+    )
 
-    prefactor: Array = 2 * jnp.pi * mu_1
+    prefactor: float = 2 * jnp.pi * mu_1
 
-    cpm1_without_prefactor: Array = thermal_intensity + dti_by_tau_x_term
-    cp_without_prefactor: Array = cpm1_without_prefactor + delta_thermal_intensity
+    thermal_intensity_at_top_of_layer: Float[Array, "wavelength layer"] = (
+        thermal_intensity - delta_thermal_intensity / 2.0
+    )
 
-    cpm1: Array = cpm1_without_prefactor * prefactor
-    cp: Array = cp_without_prefactor * prefactor
+    cpm1_without_prefactor: Float[Array, "wavelength layer"] = (
+        thermal_intensity_at_top_of_layer + dti_by_tau_x_term
+    )
+    cp_without_prefactor: Float[Array, "wavelength layer"] = (
+        cpm1_without_prefactor + delta_thermal_intensity
+    )
 
-    cmm1_without_prefactor: Array = thermal_intensity - dti_by_tau_x_term
-    cm_without_prefactor: Array = cmm1_without_prefactor + delta_thermal_intensity
+    cpm1: Float[Array, "wavelength layer"] = cpm1_without_prefactor * prefactor
+    cp: Float[Array, "wavelength layer"] = cp_without_prefactor * prefactor
 
-    cmm1: Array = cmm1_without_prefactor * prefactor
-    cm: Array = cm_without_prefactor * prefactor
+    cmm1_without_prefactor: Float[Array, "wavelength layer"] = (
+        thermal_intensity_at_top_of_layer - dti_by_tau_x_term
+    )
+    cm_without_prefactor: Float[Array, "wavelength layer"] = (
+        cmm1_without_prefactor + delta_thermal_intensity
+    )
 
-    lamda_x_tau: Array = lamda * tau
-    inverse_ep: Array = jnp.exp(-lamda_x_tau)
+    cmm1: Float[Array, "wavelength layer"] = cmm1_without_prefactor * prefactor
+    cm: Float[Array, "wavelength layer"] = cm_without_prefactor * prefactor
 
-    tautop: Array = tau[top_layer]
-    btop: Array = (1.0 - jnp.exp(-tautop / mu_1)) * thermal_intensity_at_TOA
-    bottom: Array = thermal_intensity_at_base + delta_thermal_intensity[
-        bottom_layer
-    ] * (mu_1 / tbfrac)
+    lamda_x_tau: Float[Array, "wavelength layer"] = lamda * tau
+    inverse_ep: Float[Array, "wavelength layer"] = jnp.exp(
+        jnp.clip(-lamda_x_tau, -35.0, 35.0)
+    )
 
-    return (cp, cpm1, cm, cmm1, inverse_ep, btop, bottom, gama), (lamda, gama)
+    tautop: Float[Array, "wavelength 1"] = tau[top_layer]
+    btop: Float[Array, "wavelength 1"] = (
+        (1.0 - jnp.exp(-tautop / mu_1)) * thermal_intensity_at_TOA * jnp.pi
+    )
+    bottom: Float[Array, "wavelength 1"] = (
+        thermal_intensity_at_base
+        + (delta_thermal_intensity[bottom_layer] / tau[bottom_layer]) * (mu_1 / tbfrac)
+    ) * jnp.pi
+
+    return (
+        (cp, cpm1, cm, cmm1, inverse_ep, btop, bottom, gama),
+        (lamda, gama),
+    )
 
 
 """
@@ -221,258 +251,339 @@ class DSolverOutputs:
 """
 
 
+# TODO: docstring (no description yet).
 @jax.jit
 def DSolver_subroutine(
-    cp: Array,
-    cpm1: Array,
-    cm: Array,
-    cmm1: Array,
-    inverse_ep: Array,
-    btop: Array,
-    bottom: Array,
-    gama: Array,
+    cp: Float[Array, "wavelength layer"],
+    cpm1: Float[Array, "wavelength layer"],
+    cm: Float[Array, "wavelength layer"],
+    cmm1: Float[Array, "wavelength layer"],
+    inverse_ep: Float[Array, "wavelength layer"],
+    btop: Float[Array, "wavelength 1"],
+    bottom: Float[Array, "wavelength 1"],
+    gama: Float[Array, "wavelength layer"],
+    optical_depth: Float[Array, "wavelength layer"],
     rsf: float = 0,
-) -> Tuple[Array, Array, Array, Array]:
-    e1 = 1 + gama * inverse_ep
-    e2 = 1 - gama * inverse_ep
-    e3 = gama + inverse_ep
-    e4 = gama - inverse_ep
+) -> tuple[
+    Float[Array, "wavelength 2*layer"],
+    Float[Array, "wavelength 2*layer"],
+    Float[Array, "wavelength 2*layer"],
+    Float[Array, "wavelength 2*layer"],
+]:
+    e1: Float[Array, "wavelength layer"] = 1 + gama * inverse_ep
+    e2: Float[Array, "wavelength layer"] = 1 - gama * inverse_ep
+    e3: Float[Array, "wavelength layer"] = gama + inverse_ep
+    e4: Float[Array, "wavelength layer"] = gama - inverse_ep
 
-    e1_top_layer: Array = e1[*top_layer]
-    e2_top_layer: Array = e2[*top_layer]
-    af_top: Array = jnp.empty_like(e1_top_layer)
-    bf_top: Array = e1_top_layer
-    cf_top: Array = -e2_top_layer
-    df_top: Array = btop - cmm1[*top_layer]
+    gama_top_layer: Float[Array, "wavelength 1"] = gama[top_layer]
+    af_top: Float[Array, "wavelength 1"] = jnp.empty_like(gama_top_layer)
+    bf_top: Float[Array, "wavelength 1"] = gama_top_layer + 1.0
+    cf_top: Float[Array, "wavelength 1"] = gama_top_layer - 1.0
+    df_top: Float[Array, "wavelength 1"] = btop - cmm1[top_layer]
 
-    gama_top_layer: Array = gama[top_layer]
-    af_top: Array = jnp.empty_like(gama_top_layer)
-    bf_top: Array = gama_top_layer + 1.0
-    cf_top: Array = gama_top_layer - 1.0
-    df_top: Array = btop - cmm1[top_layer]
-
-    even_afs: Array = (
+    even_afs: Float[Array, "wavelength layer-1"] = (
         e2[lower_edges] * e3[lower_edges] - e4[lower_edges] * e1[lower_edges]
     )
-    even_bfs: Array = (
+    even_bfs: Float[Array, "wavelength layer-1"] = (
         e1[lower_edges] * e1[upper_edges] - e3[lower_edges] * e3[upper_edges]
     )
-    even_cfs: Array = (
-        e3[lower_edges] * e4[lower_edges] - e1[upper_edges] * e2[lower_edges]
+    even_cfs: Float[Array, "wavelength layer-1"] = (
+        e3[lower_edges] * e4[upper_edges] - e1[lower_edges] * e2[upper_edges]
     )
-    even_dfs: Array = e3[lower_edges] * (cpm1[upper_edges] - cp[lower_edges]) + e1[
-        lower_edges
-    ] * (cm[upper_edges] - cmm1[lower_edges])
+    even_dfs: Float[Array, "wavelength layer-1"] = e3[lower_edges] * (
+        cpm1[upper_edges] - cp[lower_edges]
+    ) + e1[lower_edges] * (cm[lower_edges] - cmm1[upper_edges])
 
-    odd_afs: Array = (
+    odd_afs: Float[Array, "wavelength layer-1"] = (
         e2[upper_edges] * e1[lower_edges] - e3[lower_edges] * e4[upper_edges]
     )
-    odd_bfs: Array = (
+    odd_bfs: Float[Array, "wavelength layer-1"] = (
         e2[lower_edges] * e2[upper_edges] - e4[lower_edges] * e4[upper_edges]
     )
-    odd_cfs: Array = (
+    odd_cfs: Float[Array, "wavelength layer-1"] = (
         e1[upper_edges] * e4[upper_edges] - e2[upper_edges] * e3[upper_edges]
     )
-    odd_dfs: Array = e2[upper_edges] * (cpm1[upper_edges] - cp[lower_edges]) + e4[
-        upper_edges
-    ] * (cmm1[upper_edges] - cm[lower_edges])
+    odd_dfs: Float[Array, "wavelength layer-1"] = e2[upper_edges] * (
+        cpm1[upper_edges] - cp[lower_edges]
+    ) + e4[upper_edges] * (cm[lower_edges] - cmm1[upper_edges])
 
-    af_base: Array = e1[bottom_layer] - rsf * e3[bottom_layer]
-    bf_base: Array = e2[bottom_layer] - rsf * e4[bottom_layer]
-    cf_base: Array = jnp.empty_like(af_base)
-    df_base: Array = bottom - cp[bottom_layer] + rsf * cm[bottom_layer]
+    af_base: Float[Array, "wavelength 1"] = e1[bottom_layer] - rsf * e3[bottom_layer]
+    bf_base: Float[Array, "wavelength 1"] = e2[bottom_layer] - rsf * e4[bottom_layer]
+    cf_base: Float[Array, "wavelength 1"] = jnp.empty_like(af_base)
+    df_base: Float[Array, "wavelength 1"] = (
+        bottom - cp[bottom_layer] + rsf * cm[bottom_layer]
+    )
 
-    interleaved_afs: Array = interleave(odd_afs, even_afs)
-    interleaved_bfs: Array = interleave(odd_bfs, even_bfs)
-    interleaved_cfs: Array = interleave(odd_cfs, even_cfs)
-    interleaved_dfs: Array = interleave(odd_dfs, even_dfs)
+    interleaved_afs: Float[Array, "wavelength 2*layer-2"] = interleave(
+        odd_afs, even_afs
+    )
+    interleaved_bfs: Float[Array, "wavelength 2*layer-2"] = interleave(
+        odd_bfs, even_bfs
+    )
+    interleaved_cfs: Float[Array, "wavelength 2*layer-2"] = interleave(
+        odd_cfs, even_cfs
+    )
+    interleaved_dfs: Float[Array, "wavelength 2*layer-2"] = interleave(
+        odd_dfs, even_dfs
+    )
 
-    afs: Array = jnp.concatenate([af_top, interleaved_afs, af_base], axis=-1)
-    bfs: Array = jnp.concatenate([bf_top, interleaved_bfs, bf_base], axis=-1)
-    cfs: Array = jnp.concatenate([cf_top, interleaved_cfs, cf_base], axis=-1)
-    dfs: Array = jnp.concatenate([df_top, interleaved_dfs, df_base], axis=-1)
+    afs: Float[Array, "wavelength 2*layer"] = jnp.concatenate(
+        [af_top, interleaved_afs, af_base], axis=-1
+    )
+    bfs: Float[Array, "wavelength 2*layer"] = jnp.concatenate(
+        [bf_top, interleaved_bfs, bf_base], axis=-1
+    )
+    cfs: Float[Array, "wavelength 2*layer"] = jnp.concatenate(
+        [cf_top, interleaved_cfs, cf_base], axis=-1
+    )
+    dfs: Float[Array, "wavelength 2*layer"] = jnp.concatenate(
+        [df_top, interleaved_dfs, df_base], axis=-1
+    )
 
     return (afs, bfs, cfs, dfs)
 
 
+# TODO: docstring (no description yet).
 @jax.jit
 def DTRIDGL_subroutine(
-    afs: Array,
-    bfs: Array,
-    cfs: Array,
-    dfs: Array,
-) -> Array:
-    number_of_rows = afs.shape[-1]
+    afs: Float[Array, "wavelength half_layer"],
+    bfs: Float[Array, "wavelength half_layer"],
+    cfs: Float[Array, "wavelength half_layer"],
+    dfs: Float[Array, "wavelength half_layer"],
+) -> Float[Array, "wavelength half_layer"]:
+    twice_number_of_layers: int = afs.shape[-1]
 
-    as_base = afs[:, -1] / bfs[:, -1]
-    ds_base = dfs[:, -1] / bfs[:, -1]
-    init_carry_back = (as_base, ds_base)
+    as_base: Float[Array, " wavelength"] = afs[:, -1] / bfs[:, -1]
+    ds_base: Float[Array, " wavelength"] = dfs[:, -1] / bfs[:, -1]
+    as_and_ds_terms_at_base = (as_base, ds_base)
 
-    rev_idx = jnp.arange(number_of_rows - 2, -1, -1)
-    scan_inputs_back = (
-        afs[:, rev_idx].T,
-        bfs[:, rev_idx].T,
-        cfs[:, rev_idx].T,
-        dfs[:, rev_idx].T,
+    reversed_half_layer_indices = jnp.arange(twice_number_of_layers - 2, -1, -1)
+    coefficients_by_reversed_half_layer = (
+        afs[:, reversed_half_layer_indices].T,
+        bfs[:, reversed_half_layer_indices].T,
+        cfs[:, reversed_half_layer_indices].T,
+        dfs[:, reversed_half_layer_indices].T,
     )
 
-    def backward_elimination_fn(carry, inputs):
-        as_next, ds_next = carry
-        a_i, b_i, c_i, d_i = inputs
+    def calculate_as_and_ds_terms_above(as_and_ds_terms_below, terms_of_half_layer):
+        as_term_below, ds_term_below = as_and_ds_terms_below
+        af_term, bf_term, cf_term, df_term = terms_of_half_layer
 
-        xx = 1.0 / (b_i - c_i * as_next)
-        new_as = a_i * xx
-        new_ds = (d_i - c_i * ds_next) * xx
+        xx = 1.0 / (bf_term - cf_term * as_term_below)
+        as_term = af_term * xx
+        ds_term = (df_term - cf_term * ds_term_below) * xx
 
-        return (new_as, new_ds), (new_as, new_ds)
+        return (as_term, ds_term), (as_term, ds_term)
 
-    _, (as_stack, ds_stack) = jax.lax.scan(
-        backward_elimination_fn, init_carry_back, scan_inputs_back
+    _, (reversed_as_terms, reversed_ds_terms) = jax.lax.scan(
+        calculate_as_and_ds_terms_above,
+        as_and_ds_terms_at_base,
+        coefficients_by_reversed_half_layer,
     )
 
-    as_terms = jnp.concatenate([as_stack[::-1].T, as_base[:, None]], axis=-1)
-    ds_terms = jnp.concatenate([ds_stack[::-1].T, ds_base[:, None]], axis=-1)
+    as_terms: Float[Array, "wavelength half_layer"] = jnp.concatenate(
+        [reversed_as_terms[::-1].T, as_base[:, None]], axis=-1
+    )
+    ds_terms: Float[Array, "wavelength half_layer"] = jnp.concatenate(
+        [reversed_ds_terms[::-1].T, ds_base[:, None]], axis=-1
+    )
 
-    xki_0 = ds_terms[:, 0]
+    xki_at_top: Float[Array, " wavelength"] = ds_terms[:, 0]
 
-    fwd_idx = jnp.arange(1, number_of_rows)
-    scan_inputs_fwd = (as_terms[:, fwd_idx].T, ds_terms[:, fwd_idx].T)
+    half_layer_indices_below_top = jnp.arange(1, twice_number_of_layers)
+    as_and_ds_terms_below_top = (
+        as_terms[:, half_layer_indices_below_top].T,
+        ds_terms[:, half_layer_indices_below_top].T,
+    )
 
-    def forward_substitution_fn(xki_prev, inputs):
-        as_i, ds_i = inputs
+    def calculate_xki_term_below(xki_term_above, terms_of_half_layer):
+        as_term, ds_term = terms_of_half_layer
 
-        new_xki = ds_i - as_i * xki_prev
+        xki_term = ds_term - as_term * xki_term_above
 
-        return new_xki, new_xki
+        return xki_term, xki_term
 
-    _, xki_stack = jax.lax.scan(forward_substitution_fn, xki_0, scan_inputs_fwd)
+    _, xki_terms_below_top = jax.lax.scan(
+        calculate_xki_term_below, xki_at_top, as_and_ds_terms_below_top
+    )
 
-    xki_terms = jnp.concatenate([xki_0[:, None], xki_stack.T], axis=-1)
+    xki_terms: Float[Array, "wavelength half_layer"] = jnp.concatenate(
+        [xki_at_top[:, None], xki_terms_below_top.T], axis=-1
+    )
 
     return xki_terms
 
 
+# TODO: docstring (no description yet).
 @jax.jit
 def calculate_flux(
-    optical_depth: Array,
-    single_scattering_albedo: Array,
-    scattering_asymmetry_parameter: Array,
-    lamda: Array,
-    gama: Array,
-    thermal_intensity: Array,
-    delta_thermal_intensity: Array,
-    xki_terms: Array,
-    stream_cosine_angles: Array,
-    stream_weights: Array,
+    optical_depth: Float[Array, "wavelength layer"],
+    single_scattering_albedo: Float[Array, "wavelength layer"],
+    scattering_asymmetry_parameter: Float[Array, "wavelength layer"],
+    lamda: Float[Array, "wavelength layer"],
+    gama: Float[Array, "wavelength layer"],
+    thermal_intensity: Float[Array, "wavelength layer"],
+    delta_thermal_intensity: Float[Array, "wavelength layer"],
+    xki_terms: Float[Array, "wavelength 2*layer"],
+    stream_cosine_angles: Float[Array, " cosine_angle"],
+    stream_weights: Float[Array, " cosine_angle"],
     mu_1: float = 0.5,
-) -> Array:
-    tau: Array = optical_depth
-    w0: Array = single_scattering_albedo
-    g: Array = scattering_asymmetry_parameter
-    thermal_intensity_at_base: Array = (
+) -> Float[Array, " wavelength"]:
+    tau: Float[Array, "wavelength layer"] = optical_depth
+    w0: Float[Array, "wavelength layer"] = single_scattering_albedo
+    g: Float[Array, "wavelength layer"] = scattering_asymmetry_parameter
+    thermal_intensity_at_base: Float[Array, "wavelength 1"] = (
         thermal_intensity[bottom_layer] + delta_thermal_intensity[bottom_layer] / 2.0
     )
 
     number_of_layers: int = jnp.shape(tau)[-1]
 
-    even_xki_terms: Array = xki_terms[:, 0::2]
-    odd_xki_terms: Array = xki_terms[:, 1::2]
+    even_xki_terms: Float[Array, "wavelength layer"] = xki_terms[:, 0::2]
+    odd_xki_terms: Float[Array, "wavelength layer"] = xki_terms[:, 1::2]
 
-    xk1_terms: Array = even_xki_terms + odd_xki_terms
-    xk2_terms: Array = even_xki_terms - odd_xki_terms
+    xk1_terms: Float[Array, "wavelength layer"] = even_xki_terms + odd_xki_terms
+    xk2_terms: Float[Array, "wavelength layer"] = even_xki_terms - odd_xki_terms
 
-    lamda_x_tau: Array = lamda * tau
+    lamda_x_tau: Float[Array, "wavelength layer"] = lamda * tau
 
-    term: Array = 1.0 / (2.0 * (1.0 - w0 * g))
+    term: Float[Array, "wavelength layer"] = 1.0 / (2.0 * (1.0 - w0 * g))
 
-    gg_terms: Array = xk1_terms * (1.0 / mu_1 - lamda)
-    hh_terms: Array = xk2_terms * gama * (1.0 / mu_1 + lamda)
+    gg_terms: Float[Array, "wavelength layer"] = xk1_terms * (1.0 / mu_1 - lamda)
+    hh_terms: Float[Array, "wavelength layer"] = xk2_terms * gama * (1.0 / mu_1 + lamda)
 
-    blackbody_scattering_term: Array = term - mu_1
-    alpha1: Array = (
+    thermal_intensity_at_top_of_layer: Float[Array, "wavelength layer"] = (
+        thermal_intensity - delta_thermal_intensity / 2.0
+    )
+
+    delta_thermal_intensity_over_tau: Float[Array, "wavelength layer"] = (
+        delta_thermal_intensity / tau
+    )
+
+    alpha2: Float[Array, "wavelength layer"] = (
+        2.0 * jnp.pi * delta_thermal_intensity_over_tau
+    )
+
+    stream_cosine_angles_expanded: Float[Array, "cosine_angle 1 1"] = jnp.expand_dims(
+        stream_cosine_angles, axis=tuple(range(1, w0.ndim + 1))
+    )
+
+    alpha1: Float[Array, "1 wavelength layer"] = (
         2.0
         * jnp.pi
         * (
-            thermal_intensity
-            + blackbody_scattering_term * delta_thermal_intensity / tau
+            thermal_intensity_at_top_of_layer[None, :, :]
+            + delta_thermal_intensity_over_tau[None, :, :] * (term[None, :, :] - mu_1)
         )
     )
-    alpha2: Array = 2.0 * jnp.pi * delta_thermal_intensity / tau
 
-    axis_elements = []
-    for i in range(1, w0.ndim + 1):
-        axis_elements.append(i)
-    axis_tuple = tuple(axis_elements)
-
-    stream_cosine_angles_expanded: Array = jnp.expand_dims(
-        stream_cosine_angles, axis=axis_tuple
+    log_em1_terms: Float[Array, "wavelength layer"] = jnp.clip(
+        -lamda_x_tau, -35.0, 35.0
+    )
+    em1_terms: Float[Array, "wavelength layer"] = jnp.exp(log_em1_terms)
+    log_em2_terms: Float[Array, "cosine_angle wavelength layer"] = jnp.clip(
+        -tau / stream_cosine_angles_expanded, -35.0, 35.0
+    )
+    em2_terms: Float[Array, "cosine_angle wavelength layer"] = jnp.exp(log_em2_terms)
+    em3_terms: Float[Array, "cosine_angle wavelength layer"] = jnp.exp(
+        log_em1_terms + log_em2_terms
     )
 
-    log_em1_terms: Array = -lamda_x_tau
-    em1_terms: Array = jnp.exp(log_em1_terms)
-    log_em2_terms: Array = -tau / stream_cosine_angles_expanded
-    em2_terms: Array = jnp.exp(log_em2_terms)
-    em3_terms: Array = jnp.exp(log_em1_terms + log_em2_terms)
-
-    delta_thermal_intensity_expanded: Array = jnp.expand_dims(
-        delta_thermal_intensity, axis=0
+    delta_thermal_intensity_expanded: Float[Array, "1 wavelength layer"] = (
+        jnp.expand_dims(delta_thermal_intensity, axis=0)
     )
 
-    delta_thermal_intensity_by_angle: Array = (
+    delta_thermal_intensity_by_angle: Float[Array, "cosine_angle wavelength layer"] = (
         delta_thermal_intensity_expanded * stream_cosine_angles_expanded
     )
 
-    delta_thermal_intensity_by_angle_at_base: Array = delta_thermal_intensity_by_angle[
-        :, :, -1
-    ]
+    delta_thermal_intensity_by_angle_at_base: Float[
+        Array, "cosine_angle wavelength"
+    ] = delta_thermal_intensity_by_angle[:, :, -1]
 
-    fpt_base: Array = (
+    tau_at_base: Float[Array, " wavelength"] = tau[:, -1]
+
+    fpt_base: Float[Array, "cosine_angle wavelength"] = (
         2.0
         * jnp.pi
-        * (thermal_intensity_at_base[:, 0] + delta_thermal_intensity_by_angle_at_base)
+        * (
+            thermal_intensity_at_base[:, 0]
+            + delta_thermal_intensity_by_angle_at_base / tau_at_base
+        )
     )
 
-    rev_idx = jnp.arange(number_of_layers - 1, -1, -1)
+    reversed_layer_indices = jnp.arange(number_of_layers - 1, -1, -1)
 
-    scan_inputs = (
-        tau[:, rev_idx].T,  # (layers, wavelengths)
-        lamda[:, rev_idx].T,  # (layers, wavelengths)
-        em1_terms[:, rev_idx].T,  # (layers, wavelengths)
-        em2_terms[:, :, rev_idx].transpose(2, 0, 1),  # (layers, angles, wavelengths)
-        em3_terms[:, :, rev_idx].transpose(2, 0, 1),  # (layers, angles, wavelengths)
-        gg_terms[:, rev_idx].T,  # (layers, wavelengths)
-        hh_terms[:, rev_idx].T,  # (layers, wavelengths)
-        alpha1[:, rev_idx].T,  # (layers, wavelengths)
-        alpha2[:, rev_idx].T,  # (layers, wavelengths)
+    terms_by_reversed_layer = (
+        tau[:, reversed_layer_indices].T,
+        lamda[:, reversed_layer_indices].T,
+        em1_terms[:, reversed_layer_indices].T,
+        em2_terms[:, :, reversed_layer_indices].transpose(2, 0, 1),
+        em3_terms[:, :, reversed_layer_indices].transpose(2, 0, 1),
+        gg_terms[:, reversed_layer_indices].T,
+        hh_terms[:, reversed_layer_indices].T,
+        alpha1[:, :, reversed_layer_indices].transpose(2, 0, 1),
+        alpha2[:, reversed_layer_indices].T,
     )
 
-    cos_angle_val_for_broadcast: Array = stream_cosine_angles[:, None]
+    stream_cosine_angles_by_layer: Float[Array, "cosine_angle 1"] = (
+        stream_cosine_angles[:, None]
+    )
 
-    def body_fn_flux_scan_optimized(current_flux_slice: Array, layer_data: tuple):
-        (tau_l, lam_l, em1_l, em2_l, em3_l, gg_l, hh_l, a1_l, a2_l) = layer_data
+    def calculate_fpt_terms_above(
+        fpt_term: Float[Array, "cosine_angle wavelength"], terms_of_layer: tuple
+    ):
+        (
+            tau_of_layer,
+            lamda_of_layer,
+            em1_of_layer,
+            em2_of_layer,
+            em3_of_layer,
+            gg_of_layer,
+            hh_of_layer,
+            alpha1_of_layer,
+            alpha2_of_layer,
+        ) = terms_of_layer
 
-        tau_l, lam_l, em1_l = tau_l[None, :], lam_l[None, :], em1_l[None, :]
-        gg_l, hh_l, a1_l, a2_l = (
-            gg_l[None, :],
-            hh_l[None, :],
-            a1_l[None, :],
-            a2_l[None, :],
+        tau_of_layer, lamda_of_layer, em1_of_layer = (
+            tau_of_layer[None, :],
+            lamda_of_layer[None, :],
+            em1_of_layer[None, :],
+        )
+        gg_of_layer, hh_of_layer, alpha2_of_layer = (
+            gg_of_layer[None, :],
+            hh_of_layer[None, :],
+            alpha2_of_layer[None, :],
         )
 
-        term_1 = current_flux_slice * em2_l
-        term_2 = gg_l / (lam_l * cos_angle_val_for_broadcast - 1.0) * (em2_l - em1_l)
-        term_3 = hh_l / (lam_l * cos_angle_val_for_broadcast + 1.0) * (1.0 - em3_l)
-        term_4 = a1_l * (1.0 - em2_l) + a2_l * (
-            cos_angle_val_for_broadcast - em2_l * (tau_l + cos_angle_val_for_broadcast)
+        term_1 = fpt_term * em2_of_layer
+        denominator_2 = lamda_of_layer * stream_cosine_angles_by_layer - 1.0
+        denominator_2 = jnp.where(
+            jnp.abs(denominator_2) < 1e-10,
+            jnp.sign(denominator_2) * 1e-10,
+            denominator_2,
+        )
+        term_2 = gg_of_layer / denominator_2 * (em2_of_layer - em1_of_layer)
+        denominator_3 = lamda_of_layer * stream_cosine_angles_by_layer + 1.0
+        denominator_3 = jnp.where(
+            jnp.abs(denominator_3) < 1e-10,
+            jnp.sign(denominator_3) * 1e-10,
+            denominator_3,
+        )
+        term_3 = hh_of_layer / denominator_3 * (1.0 - em3_of_layer)
+        term_4 = alpha1_of_layer * (1.0 - em2_of_layer) + alpha2_of_layer * (
+            stream_cosine_angles_by_layer
+            - em2_of_layer * (tau_of_layer + stream_cosine_angles_by_layer)
         )
 
-        new_flux_slice = term_1 + term_2 + term_3 + term_4
+        fpt_term_above = term_1 + term_2 + term_3 + term_4
 
-        return new_flux_slice, new_flux_slice
+        return fpt_term_above, fpt_term_above
 
-    final_TOA_flux_slice, _ = jax.lax.scan(
-        body_fn_flux_scan_optimized, fpt_base, scan_inputs
+    fpt_at_top, _ = jax.lax.scan(
+        calculate_fpt_terms_above, fpt_base, terms_by_reversed_layer
     )
-    total_flux: Array = jnp.sum(stream_weights[:, None] * final_TOA_flux_slice, axis=0)
+    total_flux: Float[Array, " wavelength"] = jnp.sum(
+        stream_weights[:, None] * fpt_at_top, axis=0
+    )
 
     return total_flux

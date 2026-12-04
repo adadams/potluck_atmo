@@ -1,0 +1,57 @@
+# An example case specification, read by potluck.retrieval.generate_case_directory:
+#   python -m potluck.retrieval.generate_case_directory example_case_specification.toml \
+#       --output-directory <directory> --data-directory <directory of the data file> \
+#       --machines-file <your machines file> --machine <machine name>
+# A file of defaults shared by several cases can be named with defaults_filepath.
+
+name = "case_example_cloudfree_jax"
+model_ID = "example_cloudfree"
+run_date = "2026-12-02"
+description = "A cloud-free emission retrieval of one spectrum."
+
+[data] # load_data_for_likelihood
+data_filename = "example_spectrum_R500.nc"
+gas_opacity_catalog_filename = "example_gas_opacities.nc"
+resolving_power = 500.0
+H2_collision_induced_absorption_filename = "H2_collision_induced_absorption_BoRi.nc"
+
+[atmosphere] # build_parameter_specifications
+gas_species = ["h2o", "co", "co2", "ch4"]
+
+[priors] # build_atmospheric_parameter_specifications
+log10_planet_gravity_mean = 4.5
+log10_planet_gravity_standard_deviation = 0.5
+
+[initial_values] # find_initial_value
+planet_radius_relative_to_jupiter = 1.0
+log10_planet_gravity = 4.5
+photospheric_temperature_3bar = 1500.0
+
+[cluster] # generate_case_directory
+nodes = 1
+tasks_per_node = 8
+memory = "200G"
+time_limit = "1-00:00:00"
+
+[reference_model] # write_model_inputs
+planet_radius_in_jupiter_radii = 1.0
+log10_planet_gravity = 4.5
+distance_to_system_in_parsecs = 10.0
+stellar_radius_in_solar_radii = 1.0
+
+[reference_model.temperature_parameters]
+temperature_0p0001bar = 900
+temperature_0p001bar = 1000
+temperature_0p01bar = 1100
+temperature_0p1bar = 1250
+temperature_1bar = 1400
+photospheric_temperature_3bar = 1500
+temperature_10bar = 2000
+temperature_30bar = 2500
+temperature_100bar = 3000
+
+[reference_model.log_mixing_ratios]
+h2o = -3.0
+co = -3.0
+co2 = -7.0
+ch4 = -5.0

@@ -1,0 +1,27 @@
+# An opacity catalog for one data set, read by
+# potluck.opacities.build_composite_opacity_catalog:
+#   python -m potluck.opacities.build_composite_opacity_catalog example_composite_opacity_catalog.toml
+# Full resolution in a window around each spectral group of the data, lower resolution in
+# the gaps between them and in the wings that carry the rest of the bolometric flux.
+
+# In priority order: each wavelength comes from the first catalog that covers it. The
+# first catalog sets the species, pressures and temperatures; the others are
+# interpolated onto its grid (held at their edges), with missing species set to zero.
+source_catalog_filepaths = ["example_opacities_R50k.nc", "low_resolution_wide_opacities.nc"]
+data_filepath = "example_data.nc"
+output_filepath = "example_composite_opacities.nc"
+
+# The window around each spectral group: half the edge data spacing plus this many
+# standard deviations of the line-spread function (or a fixed window_padding_in_microns).
+data_resolving_power = 500.0
+padding_in_kernel_standard_deviations = 5.0
+
+# Sampled (every N-th point), not averaged.
+gap_resolving_power = 500.0
+wing_resolving_power = 500.0
+
+# Either a fixed wavelength range for the bolometric flux, or one that leaves the given
+# fraction of a blackbody's flux outside it for the estimated T_eff range.
+estimated_effective_temperature_range_in_K = [1500.0, 2500.0]
+outside_flux_tolerance = 0.005
+# luminosity_wavelength_range_in_microns = [0.6, 30.0]

@@ -1,0 +1,91 @@
+# Line-by-line cross-sections from pyROX (de Regt et al.), read by
+# potluck.opacities.calculate_pyrox_crosssections. Each species runs on its own:
+#   python -m potluck.opacities.calculate_pyrox_crosssections example_pyrox_crosssections.toml \
+#       --species h2o --machines-file machines.toml --machine my_cluster --download --calculate
+# On a cluster, --write-slurm-array-script SCRIPT.sh writes an array job with one
+# transition file per task. Then combine the temporary files into potluck's format:
+#   python -m potluck.opacities.combine_pyrox_transition_outputs OUTPUT_DIRECTORY/h2o/tmp \
+#       --temporary-file-prefixes xsec_1H2-16O__POKAZATEL__ --species-name h2o \
+#       --raw-output-filepath h2o_xsec.hdf5 --crosssection-output-filepath h2o.nc
+# Paths are relative to the machine's line_list_directory, and outputs go to its
+# crosssection_directory (or give --line-list-directory and --crosssection-directory).
+
+perturber_volume_mixing_ratios = { H2 = 0.83, He = 0.17 }
+
+[grid] # build_pyrox_settings
+log10_pressure_range_in_bar = [-4.0, 2.5]
+number_of_pressures = 27
+temperature_range_in_K = [75.0, 5000.0]
+number_of_temperatures = 40
+wavelength_range_in_microns = [0.5, 5.5]
+resolving_power = 1.0e5
+
+[line_strength_cutoffs] # build_pyrox_settings
+global_cutoff_in_cm_per_molecule = 1.0e-45
+local_cutoff_fraction = 0.25
+
+# 25 cm^-1 up to 200 bar and 100 cm^-1 beyond (Gharib-Nezhad et al. 2024); or
+# { scheme = "voigt_width_multiple", multiple_of_voigt_width = 500.0,
+#   minimum_in_per_cm = 25.0, maximum_in_per_cm = 100.0 }.
+[wing_cutoff] # generate_wing_cutoff_function
+scheme = "gharib_nezhad_2024"
+
+[cluster] # write_slurm_array_script
+partition = "standard"
+cpus_per_task = 4
+memory_per_cpu = "15g"
+time_limit = "3-00:00:00"
+maximum_concurrent_tasks = 50
+
+# A line list split into wavenumber chunks, broadened from ExoMol's .broad files.
+[[species]] # build_pyrox_settings
+name = "h2o"
+database = "exomol"
+pyrox_species = "1H2-16O"
+mass_in_amu = 18.010565
+input_subdirectory = "ExoMol/H2O"
+urls = [
+    "https://www.exomol.com/db/H2O/1H2-16O/POKAZATEL/1H2-16O__POKAZATEL.def.json",
+    "https://www.exomol.com/db/H2O/1H2-16O/1H2-16O__H2.broad",
+    "https://www.exomol.com/db/H2O/1H2-16O/1H2-16O__He.broad",
+]
+split_transition_url_pattern = "https://www.exomol.com/db/H2O/1H2-16O/POKAZATEL/1H2-16O__POKAZATEL__{start:05}-{end:05}.trans.bz2"
+split_transition_filename_pattern = "1H2-16O__POKAZATEL__{start:05}-{end:05}.trans.bz2"
+split_transition_wavenumber_range_in_per_cm = [1800, 20100]
+split_transition_wavenumber_step_in_per_cm = 100
+states_filename = "1H2-16O__POKAZATEL.states.bz2"
+partition_function_filename = "1H2-16O__POKAZATEL.pf"
+broadening = { scheme = "exomol_files", filenames_by_perturber = { H2 = "1H2-16O__H2.broad", He = "1H2-16O__He.broad" } }
+
+# One transition file, with the Gharib-Nezhad et al. (2021) broadening for hydrides and
+# oxides, on its own grid.
+[[species]]
+name = "feh"
+database = "exomol"
+pyrox_species = "56Fe-1H"
+mass_in_amu = 56.942762
+input_subdirectory = "ExoMol/FeH"
+urls = ["https://www.exomol.com/db/FeH/56Fe-1H/MoLLIST/56Fe-1H__MoLLIST.def.json"]
+transition_filenames = ["56Fe-1H__MoLLIST.trans.bz2"]
+states_filename = "56Fe-1H__MoLLIST.states.bz2"
+partition_function_filename = "56Fe-1H__MoLLIST.pf"
+broadening = { scheme = "gharib_nezhad_2021", molecule = "FeH" }
+grid = { log10_pressure_range_in_bar = [-6.0, 2.5], number_of_pressures = 35, temperature_range_in_K = [75.0, 5000.0], number_of_temperatures = 40, wavelength_range_in_microns = [0.5, 5.5], resolving_power = 1.0e5 }
+
+# A constant width, in cm^-1 atm^-1 (pyROX converts it to s^-1), for an atom from
+# ExoAtom.
+[[species]]
+name = "fe"
+database = "exomol"
+pyrox_species = "Fe"
+mass_in_amu = 55.845
+input_subdirectory = "ExoMol/Fe"
+urls = ["https://www.exomol.com/exoatom/db/Fe/NIST/Fe__NIST.adef.json"]
+transition_filenames = ["Fe__NIST.trans"]
+states_filename = "Fe__NIST.states"
+partition_function_filename = "Fe__NIST.pf"
+broadening = { scheme = "constant", width_in_per_cm_per_atm = 0.07, temperature_exponent = 0.5 }
+perturber_volume_mixing_ratios = { H2 = 0.85, He = 0.15 }
+
+# Any other pyROX setting can be passed through additional_settings, as for HITRAN:
+# additional_settings = { isotope_idx = 1, isotope_abundance = 0.997317 }

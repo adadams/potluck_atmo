@@ -2,16 +2,15 @@ import sys
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
-from typing import TypeVar
 
 sys.path.append(str(Path(__file__).parent.parent.parent))
 import numpy as np
+from jaxtyping import Float
 from msgspec.structs import astuple
 from scipy.interpolate import PchipInterpolator as monotonic_interpolation
 from scipy.ndimage import gaussian_filter1d as gaussian_smoothing
 
 from potluck.basic_types import (
-    LogPressureValue,
     NormalizedValue,
     PositiveValue,
     TemperatureValue,
@@ -23,9 +22,6 @@ from potluck.temperature.protocols import (
     TemperatureModelParameters,
     TemperatureModelSamples,
 )
-
-NumberofNodes = TypeVar("NumberofNodes", bound=tuple[int, ...])  # numpy ndarray shape
-NumberofModelPressures = TypeVar("NumberofModelPressures", bound=tuple[int, ...])
 
 
 class TemperatureBounds(TemperatureModelInputs):
@@ -81,9 +77,9 @@ def create_monotonic_temperature_nodes_from_samples(
     scaled_temperature_30bar: NormalizedValue,
     scaled_temperature_100bar: NormalizedValue,
     scaled_temperature_300bar: NormalizedValue,
-    lower_temperature_bound: TemperatureValue,  # usually fixed, set by e.g. opacity temperature range
-    upper_temperature_bound: TemperatureValue,  # usually fixed, set by e.g. opacity temperature range
-) -> np.ndarray[(10,), TemperatureValue]:
+    lower_temperature_bound: TemperatureValue,  # TODO: check comment. usually fixed, set by e.g. opacity temperature range
+    upper_temperature_bound: TemperatureValue,  # TODO: check comment. usually fixed, set by e.g. opacity temperature range
+) -> Float[np.ndarray, " node *shape"]:
     """
     Enforces a temperature profile that does not decrease with increasing pressure.
     """
@@ -91,9 +87,7 @@ def create_monotonic_temperature_nodes_from_samples(
     number_of_pressure_nodes: int = 10
     photospheric_index: int = 5
 
-    proportions_shallower: np.ndarray[
-        (number_of_pressure_nodes - photospheric_index,), NormalizedValue
-    ] = np.array(
+    proportions_shallower: Float[np.ndarray, " shallower_node *shape"] = np.array(
         [
             scaled_temperature_1bar,
             scaled_temperature_0p1bar,
@@ -102,9 +96,7 @@ def create_monotonic_temperature_nodes_from_samples(
             scaled_temperature_0p0001bar,
         ]
     )
-    proportions_deeper: np.ndarray[
-        ((number_of_pressure_nodes - photospheric_index) - 1,), NormalizedValue
-    ] = np.array(
+    proportions_deeper: Float[np.ndarray, " deeper_node *shape"] = np.array(
         [
             scaled_temperature_10bar,
             scaled_temperature_30bar,
@@ -113,7 +105,7 @@ def create_monotonic_temperature_nodes_from_samples(
         ]
     )
 
-    temperatures: np.ndarray[(number_of_pressure_nodes,), TemperatureValue] = np.empty(
+    temperatures: Float[np.ndarray, " node *shape"] = np.empty(
         (
             number_of_pressure_nodes,
             *np.shape(photospheric_temperature_3bar),
@@ -121,7 +113,7 @@ def create_monotonic_temperature_nodes_from_samples(
         dtype=np.float64,
     )
 
-    # Back out the physical temperature at 3 bars, which is the fiducial photosphere,
+    # TODO: check comment. Back out the physical temperature at 3 bars, which is the fiducial photosphere,
     # given its fractional position between the lower and upper bound of the valid temperatures.
     temperatures[photospheric_index] = photospheric_temperature_3bar
 
@@ -130,7 +122,7 @@ def create_monotonic_temperature_nodes_from_samples(
         current_temperature - lower_temperature_bound
     )
 
-    # Sample from the photospheric temperature to the top of the (model) atmosphere
+    # TODO: check comment. Sample from the photospheric temperature to the top of the (model) atmosphere
     for i in range(photospheric_index - 1, -1, -1):
         proportion: NormalizedValue = proportions_shallower[photospheric_index - 1 - i]
         decrement: TemperatureValue = np.where(
@@ -142,7 +134,7 @@ def create_monotonic_temperature_nodes_from_samples(
 
         current_temperature: TemperatureValue = temperatures[i]
 
-    # Sample from the photospheric temperature to the bottom of the (model) atmosphere
+    # TODO: check comment. Sample from the photospheric temperature to the bottom of the (model) atmosphere
     current_temperature: TemperatureValue = photospheric_temperature_3bar
     remaining_upward_range: TemperatureValue = (
         upper_temperature_bound - current_temperature
@@ -171,9 +163,9 @@ def create_monotonic_temperature_nodes_from_Ross_samples(
     scaled_temperature_10bar: NormalizedValue,
     scaled_temperature_30bar: NormalizedValue,
     scaled_temperature_100bar: NormalizedValue,
-    lower_temperature_bound: TemperatureValue,  # usually fixed, set by e.g. opacity temperature range
-    upper_temperature_bound: TemperatureValue,  # usually fixed, set by e.g. opacity temperature range
-) -> np.ndarray[(8,), TemperatureValue]:
+    lower_temperature_bound: TemperatureValue,  # TODO: check comment. usually fixed, set by e.g. opacity temperature range
+    upper_temperature_bound: TemperatureValue,  # TODO: check comment. usually fixed, set by e.g. opacity temperature range
+) -> Float[np.ndarray, " node *shape"]:
     """
     Enforces a temperature profile that does not decrease with increasing pressure.
     """
@@ -181,9 +173,7 @@ def create_monotonic_temperature_nodes_from_Ross_samples(
     number_of_pressure_nodes: int = 8
     photospheric_index: int = 4
 
-    proportions_shallower: np.ndarray[
-        (number_of_pressure_nodes - photospheric_index,), NormalizedValue
-    ] = np.array(
+    proportions_shallower: Float[np.ndarray, " shallower_node *shape"] = np.array(
         [
             scaled_temperature_1bar,
             scaled_temperature_0p1bar,
@@ -191,13 +181,11 @@ def create_monotonic_temperature_nodes_from_Ross_samples(
             scaled_temperature_0p001bar,
         ]
     )
-    proportions_deeper: np.ndarray[
-        ((number_of_pressure_nodes - photospheric_index) - 1,), NormalizedValue
-    ] = np.array(
+    proportions_deeper: Float[np.ndarray, " deeper_node *shape"] = np.array(
         [scaled_temperature_10bar, scaled_temperature_30bar, scaled_temperature_100bar]
     )
 
-    temperatures: np.ndarray[(number_of_pressure_nodes,), TemperatureValue] = np.empty(
+    temperatures: Float[np.ndarray, " node *shape"] = np.empty(
         (
             number_of_pressure_nodes,
             *np.shape(photospheric_temperature_3bar),
@@ -205,7 +193,7 @@ def create_monotonic_temperature_nodes_from_Ross_samples(
         dtype=np.float64,
     )
 
-    # Back out the physical temperature at 3 bars, which is the fiducial photosphere,
+    # TODO: check comment. Back out the physical temperature at 3 bars, which is the fiducial photosphere,
     # given its fractional position between the lower and upper bound of the valid temperatures.
     temperatures[photospheric_index] = photospheric_temperature_3bar
 
@@ -214,7 +202,7 @@ def create_monotonic_temperature_nodes_from_Ross_samples(
         current_temperature - lower_temperature_bound
     )
 
-    # Sample from the photospheric temperature to the top of the (model) atmosphere
+    # TODO: check comment. Sample from the photospheric temperature to the top of the (model) atmosphere
     for i in range(photospheric_index - 1, -1, -1):
         proportion: NormalizedValue = proportions_shallower[photospheric_index - 1 - i]
         decrement: TemperatureValue = np.where(
@@ -226,7 +214,7 @@ def create_monotonic_temperature_nodes_from_Ross_samples(
 
         current_temperature: TemperatureValue = temperatures[i]
 
-    # Sample from the photospheric temperature to the bottom of the (model) atmosphere
+    # TODO: check comment. Sample from the photospheric temperature to the bottom of the (model) atmosphere
     current_temperature: TemperatureValue = photospheric_temperature_3bar
     remaining_upward_range: TemperatureValue = (
         upper_temperature_bound - current_temperature
@@ -256,9 +244,9 @@ def create_monotonic_temperature_nodes_from_HD106906b_samples(
     scaled_temperature_10bar: NormalizedValue,
     scaled_temperature_30bar: NormalizedValue,
     scaled_temperature_100bar: NormalizedValue,
-    lower_temperature_bound: TemperatureValue,  # usually fixed, set by e.g. opacity temperature range
-    upper_temperature_bound: TemperatureValue,  # usually fixed, set by e.g. opacity temperature range
-) -> np.ndarray[(9,), TemperatureValue]:
+    lower_temperature_bound: TemperatureValue,  # TODO: check comment. usually fixed, set by e.g. opacity temperature range
+    upper_temperature_bound: TemperatureValue,  # TODO: check comment. usually fixed, set by e.g. opacity temperature range
+) -> Float[np.ndarray, " node *shape"]:
     """
     Enforces a temperature profile that does not decrease with increasing pressure.
     """
@@ -266,9 +254,7 @@ def create_monotonic_temperature_nodes_from_HD106906b_samples(
     number_of_pressure_nodes: int = 9
     photospheric_index: int = 5
 
-    proportions_shallower: np.ndarray[
-        (number_of_pressure_nodes - photospheric_index,), NormalizedValue
-    ] = np.array(
+    proportions_shallower: Float[np.ndarray, " shallower_node *shape"] = np.array(
         [
             scaled_temperature_1bar,
             scaled_temperature_0p1bar,
@@ -277,13 +263,11 @@ def create_monotonic_temperature_nodes_from_HD106906b_samples(
             scaled_temperature_0p0001bar,
         ]
     )
-    proportions_deeper: np.ndarray[
-        ((number_of_pressure_nodes - photospheric_index) - 1,), NormalizedValue
-    ] = np.array(
+    proportions_deeper: Float[np.ndarray, " deeper_node *shape"] = np.array(
         [scaled_temperature_10bar, scaled_temperature_30bar, scaled_temperature_100bar]
     )
 
-    temperatures: np.ndarray[(number_of_pressure_nodes,), TemperatureValue] = np.empty(
+    temperatures: Float[np.ndarray, " node *shape"] = np.empty(
         (
             number_of_pressure_nodes,
             *np.shape(photospheric_temperature_3bar),
@@ -291,7 +275,7 @@ def create_monotonic_temperature_nodes_from_HD106906b_samples(
         dtype=np.float64,
     )
 
-    # Back out the physical temperature at 3 bars, which is the fiducial photosphere,
+    # TODO: check comment. Back out the physical temperature at 3 bars, which is the fiducial photosphere,
     # given its fractional position between the lower and upper bound of the valid temperatures.
     temperatures[photospheric_index] = photospheric_temperature_3bar
 
@@ -300,7 +284,7 @@ def create_monotonic_temperature_nodes_from_HD106906b_samples(
         current_temperature - lower_temperature_bound
     )
 
-    # Sample from the photospheric temperature to the top of the (model) atmosphere
+    # TODO: check comment. Sample from the photospheric temperature to the top of the (model) atmosphere
     for i in range(photospheric_index - 1, -1, -1):
         proportion: NormalizedValue = proportions_shallower[photospheric_index - 1 - i]
         decrement: TemperatureValue = np.where(
@@ -312,7 +296,7 @@ def create_monotonic_temperature_nodes_from_HD106906b_samples(
 
         current_temperature: TemperatureValue = temperatures[i]
 
-    # Sample from the photospheric temperature to the bottom of the (model) atmosphere
+    # TODO: check comment. Sample from the photospheric temperature to the bottom of the (model) atmosphere
     current_temperature: TemperatureValue = photospheric_temperature_3bar
     remaining_upward_range: TemperatureValue = (
         upper_temperature_bound - current_temperature
@@ -332,28 +316,113 @@ def create_monotonic_temperature_nodes_from_HD106906b_samples(
     return temperatures
 
 
-def general_piette_function(
-    profile_log_pressures: np.ndarray[(NumberofModelPressures,), LogPressureValue],
-    log_pressure_nodes: np.ndarray[(NumberofNodes,), LogPressureValue],
-    temperature_nodes: np.ndarray[(NumberofNodes,), TemperatureValue],
-    smoothing_parameter: PositiveValue = 0.3,
-) -> np.ndarray[(NumberofModelPressures,), TemperatureValue]:
-    interpolated_function: Callable[
-        [np.ndarray[(NumberofNodes,), LogPressureValue], PositiveValue],
-        np.ndarray[(NumberofModelPressures,), TemperatureValue],
-    ] = monotonic_interpolation(log_pressure_nodes, temperature_nodes)
+def create_free_temperature_nodes_from_samples(
+    photospheric_temperature_3bar: TemperatureValue,
+    scaled_temperature_1bar: NormalizedValue,
+    scaled_temperature_0p1bar: NormalizedValue,
+    scaled_temperature_0p01bar: NormalizedValue,
+    scaled_temperature_0p001bar: NormalizedValue,
+    scaled_temperature_0p0001bar: NormalizedValue,
+    scaled_temperature_10bar: NormalizedValue,
+    scaled_temperature_30bar: NormalizedValue,
+    scaled_temperature_100bar: NormalizedValue,
+    lower_temperature_bound: TemperatureValue,
+    upper_temperature_bound: TemperatureValue,
+    maximum_node_step: TemperatureValue = 600.0,
+) -> Float[np.ndarray, " node *shape"]:
+    number_of_pressure_nodes: int = 9
+    photospheric_index: int = 5
 
-    test_smoothing_parameter: float = round(
-        smoothing_parameter
-        / (
-            (np.max(log_pressure_nodes) - np.min(log_pressure_nodes))
-            / len(profile_log_pressures)
+    proportions_shallower: Float[np.ndarray, " shallower_node *shape"] = np.array(
+        [
+            scaled_temperature_1bar,
+            scaled_temperature_0p1bar,
+            scaled_temperature_0p01bar,
+            scaled_temperature_0p001bar,
+            scaled_temperature_0p0001bar,
+        ]
+    )
+    proportions_deeper: Float[np.ndarray, " deeper_node *shape"] = np.array(
+        [scaled_temperature_10bar, scaled_temperature_30bar, scaled_temperature_100bar]
+    )
+
+    temperatures: Float[np.ndarray, " node *shape"] = np.empty(
+        (number_of_pressure_nodes, *np.shape(photospheric_temperature_3bar)),
+        dtype=np.float64,
+    )
+    temperatures[photospheric_index] = photospheric_temperature_3bar
+
+    current_temperature: TemperatureValue = photospheric_temperature_3bar
+    for node_index in range(photospheric_index - 1, -1, -1):
+        proportion: NormalizedValue = proportions_shallower[
+            photospheric_index - 1 - node_index
+        ]
+        temperature_step: TemperatureValue = (
+            2.0 * proportion - 1.0
+        ) * maximum_node_step
+
+        current_temperature: TemperatureValue = np.clip(
+            current_temperature - temperature_step,
+            lower_temperature_bound,
+            upper_temperature_bound,
+        )
+        temperatures[node_index] = current_temperature
+
+    current_temperature: TemperatureValue = photospheric_temperature_3bar
+    remaining_upward_range: TemperatureValue = (
+        upper_temperature_bound - current_temperature
+    )
+    for node_index in range(photospheric_index + 1, number_of_pressure_nodes):
+        proportion: NormalizedValue = proportions_deeper[
+            node_index - (photospheric_index + 1)
+        ]
+        temperature_increment: TemperatureValue = np.where(
+            remaining_upward_range > 0, proportion * remaining_upward_range, 0
+        )
+
+        remaining_upward_range -= temperature_increment
+        temperatures[node_index] = current_temperature + temperature_increment
+        current_temperature: TemperatureValue = temperatures[node_index]
+
+    return temperatures
+
+
+def calculate_smoothing_sigma(
+    log_pressure_nodes: Float[np.ndarray, " node"],
+    number_of_pressure_levels: int,
+    smoothing_parameter: PositiveValue = 0.3,
+) -> float:
+    smoothing_sigma: float = float(
+        round(
+            smoothing_parameter
+            / (
+                (np.max(log_pressure_nodes) - np.min(log_pressure_nodes))
+                / number_of_pressure_levels
+            )
         )
     )
 
-    TP_profile = gaussian_smoothing(
+    return smoothing_sigma
+
+
+def general_piette_function(
+    profile_log_pressures: Float[np.ndarray, " level"],
+    log_pressure_nodes: Float[np.ndarray, " node"],
+    temperature_nodes: Float[np.ndarray, " node"],
+    smoothing_parameter: PositiveValue = 0.3,
+) -> Float[np.ndarray, " level"]:
+    interpolated_function: Callable[
+        [Float[np.ndarray, " level"], PositiveValue],
+        Float[np.ndarray, " level"],
+    ] = monotonic_interpolation(log_pressure_nodes, temperature_nodes)
+
+    smoothing_sigma: float = calculate_smoothing_sigma(
+        log_pressure_nodes, len(profile_log_pressures), smoothing_parameter
+    )
+
+    TP_profile: Float[np.ndarray, " level"] = gaussian_smoothing(
         interpolated_function(profile_log_pressures),
-        sigma=test_smoothing_parameter,
+        sigma=smoothing_sigma,
         mode="nearest",
     )
 
@@ -414,13 +483,12 @@ class PietteHD106906bTemperatureModelArguments(TemperatureModelArguments, kw_onl
 def generate_piette_model(
     model_parameters: PietteTemperatureModelParameters,
 ) -> TemperatureModel:
-    log_pressure_nodes: np.ndarray[(10,), np.float64] = np.array(
+    log_pressure_nodes: Float[np.ndarray, " node"] = np.array(
         [2, 3, 4, 5, 6, 6.5, 7, 7.5, 8, 8.5]
     )  # cgs units (1 bar = 1e6 cgs "barye")
-    number_of_pressure_nodes: int = len(log_pressure_nodes)
 
-    temperature_nodes: np.ndarray[(number_of_pressure_nodes,), TemperatureValue] = (
-        np.asarray(astuple(model_parameters))
+    temperature_nodes: Float[np.ndarray, " node"] = np.asarray(
+        astuple(model_parameters)
     )
 
     return partial(
@@ -433,13 +501,12 @@ def generate_piette_model(
 def generate_piette_model_for_Ross458c(
     model_parameters: PietteRossTemperatureModelParameters,
 ) -> TemperatureModel:
-    log_pressure_nodes: np.ndarray[(8,), np.float64] = np.array(
+    log_pressure_nodes: Float[np.ndarray, " node"] = np.array(
         [3, 4, 5, 6, 6.5, 7, 7.5, 8]
     )  # cgs units (1 bar = 1e6 cgs "barye")
-    number_of_pressure_nodes: int = len(log_pressure_nodes)
 
-    temperature_nodes: np.ndarray[(number_of_pressure_nodes,), TemperatureValue] = (
-        np.asarray(astuple(model_parameters))
+    temperature_nodes: Float[np.ndarray, " node"] = np.asarray(
+        astuple(model_parameters)
     )
 
     return partial(
@@ -452,13 +519,12 @@ def generate_piette_model_for_Ross458c(
 def generate_piette_model_for_HD106906b(
     model_parameters: PietteRossTemperatureModelParameters,
 ) -> TemperatureModel:
-    log_pressure_nodes: np.ndarray[(9,), np.float64] = np.array(
+    log_pressure_nodes: Float[np.ndarray, " node"] = np.array(
         [2, 3, 4, 5, 6, 6.5, 7, 7.5, 8]
     )  # cgs units (1 bar = 1e6 cgs "barye")
-    number_of_pressure_nodes: int = len(log_pressure_nodes)
 
-    temperature_nodes: np.ndarray[(number_of_pressure_nodes,), TemperatureValue] = (
-        np.asarray(astuple(model_parameters))
+    temperature_nodes: Float[np.ndarray, " node"] = np.asarray(
+        astuple(model_parameters)
     )
 
     return partial(
@@ -468,9 +534,13 @@ def generate_piette_model_for_HD106906b(
     )
 
 
-piette: TemperatureModel = generate_piette_model  # alias
-piette_for_Ross458c: TemperatureModel = generate_piette_model_for_Ross458c  # alias
-piette_for_HD106906b: TemperatureModel = generate_piette_model_for_HD106906b  # alias
+piette: TemperatureModel = generate_piette_model  # TODO: check comment. alias
+piette_for_Ross458c: TemperatureModel = (
+    generate_piette_model_for_Ross458c  # TODO: check comment. alias
+)
+piette_for_HD106906b: TemperatureModel = (
+    generate_piette_model_for_HD106906b  # TODO: check comment. alias
+)
 
 
 # ADA: the closest representation of the original Piette et. al. (2020) prescription.
@@ -486,41 +556,38 @@ def proper_piette_model(
     delta_T_m1_T_m2: TemperatureValue,
     delta_T_m2_T_m3: TemperatureValue,
     delta_T_m3_T_m4: TemperatureValue,
-    log_pressures: np.ndarray[(NumberofModelPressures,), LogPressureValue],
-) -> np.ndarray[(NumberofModelPressures,), TemperatureValue]:
-    number_of_pressure_nodes: int = 10
+    log_pressures: Float[np.ndarray, " level"],
+) -> Float[np.ndarray, " level"]:
 
-    log_pressure_nodes: np.ndarray[(number_of_pressure_nodes,), np.float64] = np.array(
+    log_pressure_nodes: Float[np.ndarray, " node"] = np.array(
         [-4, -3, -2, -1, 0, 0.5, 1, 1.5, 2, 2.5]
     )
 
-    temperature_nodes: np.ndarray[(number_of_pressure_nodes,), TemperatureValue] = (
-        np.array(
-            [
-                T_0p5
-                - delta_T_0p5_T_0
-                - delta_T_0_T_m1
-                - delta_T_m1_T_m2
-                - delta_T_m2_T_m3
-                - delta_T_m3_T_m4,
-                T_0p5
-                - delta_T_0p5_T_0
-                - delta_T_0_T_m1
-                - delta_T_m1_T_m2
-                - delta_T_m2_T_m3,
-                T_0p5 - delta_T_0p5_T_0 - delta_T_0_T_m1 - delta_T_m1_T_m2,
-                T_0p5 - delta_T_0p5_T_0 - delta_T_0_T_m1,
-                T_0p5,
-                T_0p5 + delta_T_1_T_0p5,
-                T_0p5 + delta_T_1_T_0p5 + delta_T_1p5_T_1,
-                T_0p5 + delta_T_1_T_0p5 + delta_T_1p5_T_1 + delta_T_2_T_1p5,
-                T_0p5
-                + delta_T_1_T_0p5
-                + delta_T_1p5_T_1
-                + delta_T_2_T_1p5
-                + delta_T_2p5_T_2,
-            ]
-        )
+    temperature_nodes: Float[np.ndarray, " node"] = np.array(
+        [
+            T_0p5
+            - delta_T_0p5_T_0
+            - delta_T_0_T_m1
+            - delta_T_m1_T_m2
+            - delta_T_m2_T_m3
+            - delta_T_m3_T_m4,
+            T_0p5
+            - delta_T_0p5_T_0
+            - delta_T_0_T_m1
+            - delta_T_m1_T_m2
+            - delta_T_m2_T_m3,
+            T_0p5 - delta_T_0p5_T_0 - delta_T_0_T_m1 - delta_T_m1_T_m2,
+            T_0p5 - delta_T_0p5_T_0 - delta_T_0_T_m1,
+            T_0p5,
+            T_0p5 + delta_T_1_T_0p5,
+            T_0p5 + delta_T_1_T_0p5 + delta_T_1p5_T_1,
+            T_0p5 + delta_T_1_T_0p5 + delta_T_1p5_T_1 + delta_T_2_T_1p5,
+            T_0p5
+            + delta_T_1_T_0p5
+            + delta_T_1p5_T_1
+            + delta_T_2_T_1p5
+            + delta_T_2p5_T_2,
+        ]
     )
 
     return general_piette_function(
@@ -546,7 +613,7 @@ def generate_isothermal_model(
 
 
 def isothermal_profile(
-    log_pressures: np.ndarray[(NumberofModelPressures,), LogPressureValue],
+    log_pressures: Float[np.ndarray, " level"],
     temperature: TemperatureValue,
-) -> np.ndarray[(NumberofModelPressures,), TemperatureValue]:
+) -> Float[np.ndarray, " level"]:
     return np.full_like(log_pressures, temperature)

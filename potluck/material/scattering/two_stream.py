@@ -1,6 +1,7 @@
 from dataclasses import astuple
 
 import numpy as np
+from jaxtyping import Float
 
 from potluck.basic_types import PressureDimension, WavelengthDimension
 from potluck.material.types import TwoStreamScatteringParameters
@@ -23,23 +24,26 @@ from potluck.xarray_functional_wrappers import Dimensionalize, set_result_name_a
     ),
 )
 def calculate_two_stream_scattering_parameters(
-    forward_scattering_coefficients: np.ndarray[np.float64],
-    backward_scattering_coefficients: np.ndarray[np.float64],
-    absorption_coefficients: np.ndarray[np.float64],
-) -> TwoStreamScatteringParameters:
-    total_scattering_coefficient: np.ndarray[np.float64] = (
+    forward_scattering_coefficients: Float[np.ndarray, "wavelength layer"],
+    backward_scattering_coefficients: Float[np.ndarray, "wavelength layer"],
+    absorption_coefficients: Float[np.ndarray, "wavelength layer"],
+) -> tuple[
+    Float[np.ndarray, "wavelength layer"],
+    Float[np.ndarray, "wavelength layer"],
+]:
+    total_scattering_coefficient: Float[np.ndarray, "wavelength layer"] = (
         forward_scattering_coefficients + backward_scattering_coefficients
     )
 
-    total_extinction_coefficient: np.ndarray[np.float64] = (
+    total_extinction_coefficient: Float[np.ndarray, "wavelength layer"] = (
         absorption_coefficients + total_scattering_coefficient
     )
 
-    scattering_asymmetry_parameter: np.ndarray[np.float64] = (
+    scattering_asymmetry_parameter: Float[np.ndarray, "wavelength layer"] = (
         forward_scattering_coefficients - backward_scattering_coefficients
     ) / total_scattering_coefficient
 
-    single_scattering_albedo: np.ndarray[np.float64] = (
+    single_scattering_albedo: Float[np.ndarray, "wavelength layer"] = (
         total_scattering_coefficient / total_extinction_coefficient
     )
 

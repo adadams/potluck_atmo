@@ -1,8 +1,8 @@
 import os
+from dataclasses import dataclass
 from importlib import import_module
 from pathlib import Path
 from types import ModuleType
-from typing import NamedTuple
 
 from potluck.input_structs import UserForwardModelInputs, UserVerticalModelInputs
 
@@ -23,7 +23,8 @@ def import_user_vertical_inputs(
     ).user_vertical_inputs
 
 
-class UserForwardModelInputsPlusStuff(NamedTuple):
+@dataclass(frozen=True)
+class UserForwardModelInputsPlusStuff:
     user_forward_model_inputs: UserForwardModelInputs
     reference_model_filepath: Path
     vertical_structure_datatree_path: Path

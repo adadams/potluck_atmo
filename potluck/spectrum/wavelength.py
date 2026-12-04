@@ -4,7 +4,9 @@ from typing import Any
 
 import numpy as np
 import xarray as xr
+from jaxtyping import Float
 
+from potluck.basic_types import DataArrayWithDimensions
 from potluck.xarray_serialization import UnitsAttrs, XarrayDimension, XarrayVariable
 
 type CoordinateBuilder = Callable[
@@ -13,7 +15,7 @@ type CoordinateBuilder = Callable[
 
 
 def build_coordinate(
-    data: np.ndarray[np.float64],
+    data: Float[np.ndarray, "*shape"],
     dims: XarrayDimension,
     attrs: UnitsAttrs,
     coordinate_class: type = XarrayVariable,
@@ -27,7 +29,7 @@ class WavelengthCoordinate(XarrayVariable): ...
 build_wavelength_coordinate: CoordinateBuilder = partial(
     build_coordinate,
     dims=("wavelength",),
-    attrs=dict(units="micron"),
+    attrs={"units": "micron"},
     # attrs=UnitsAttrs(units="micron"),
     coordinate_class=xr.Variable,
     # coordinate_class=WavelengthCoordinate,
@@ -36,16 +38,16 @@ build_wavelength_coordinate: CoordinateBuilder = partial(
 
 def return_coordinate(dims: XarrayDimension, units: str) -> Callable:
     # attrs: UnitsAttrs = UnitsAttrs(units=units)
-    attrs = dict(units=units)
+    attrs = {"units": units}
 
     def build_function_with_result_in_coordinate_form(
-        function: Callable[[Any], np.ndarray[np.float64]],
+        function: Callable[[Any], Float[np.ndarray, "*shape"]],
     ):
         @wraps(function)
         def function_with_result_in_coordinate_form(
             *args: Any, **kwargs: Any
         ) -> WavelengthCoordinate:
-            function_result: np.ndarray[np.float64] = function(*args, **kwargs)
+            function_result: Float[np.ndarray, "*shape"] = function(*args, **kwargs)
 
             return build_wavelength_coordinate(
                 data=function_result, dims=dims, attrs=attrs
@@ -66,7 +68,7 @@ def build_wavelength_array(
     minimum_wavelength: float,
     maximum_wavelength: float,
     effective_resolution: float,
-) -> np.ndarray[np.float64]:
+) -> Float[np.ndarray, " wavelength"]:
     number_of_spectral_elements: int = int(
         effective_resolution * np.log(maximum_wavelength / minimum_wavelength) + 1
     )
@@ -84,7 +86,7 @@ def get_number_of_wavelengths(
 
 def get_wavelengths_from_number_of_elements_and_resolution(
     starting_wavelength: float, number_of_elements: int, spectral_resolution: float
-) -> np.ndarray[np.float64]:
+) -> Float[np.ndarray, " wavelength"]:
     return starting_wavelength * np.exp(
         np.arange(number_of_elements) / spectral_resolution
     )
@@ -95,19 +97,31 @@ def get_wavelengths_from_wavelength_bins(wavelength_bin_starts, wavelength_bin_e
 
 
 def calculate_resolution_by_wavelength_element(
-    wavelengths: xr.DataArray,
-) -> xr.DataArray:
-    return wavelengths.isel(wavelength=slice(0, -1)) / wavelengths.diff("wavelength")
-
-
-def calculate_mean_resolution(wavelengths: xr.DataArray):
-    inbetween_wavelengths: xr.DataArray = (
+    wavelengths: DataArrayWithDimensions[" wavelength"],
+    number_of_pixels_per_resolution_element: float = 1.0,
+) -> DataArrayWithDimensions[" wavelength"]:
+    inbetween_wavelengths: DataArrayWithDimensions[" wavelength"] = (
         wavelengths.rolling(wavelength=2).mean().dropna("wavelength")
     )
 
-    wavelength_spacings: xr.DataArray = wavelengths.diff("wavelength")
+    wavelength_spacings: DataArrayWithDimensions[" wavelength"] = (
+        wavelengths.diff("wavelength") * number_of_pixels_per_resolution_element
+    )
 
-    return (inbetween_wavelengths / wavelength_spacings).mean().item()
+    return inbetween_wavelengths / wavelength_spacings
+
+
+def calculate_mean_resolution(
+    wavelengths: DataArrayWithDimensions[" wavelength"],
+    number_of_pixels_per_resolution_element: float = 1.0,
+):
+    resolution_by_wavelength_element: DataArrayWithDimensions[" wavelength"] = (
+        calculate_resolution_by_wavelength_element(
+            wavelengths, number_of_pixels_per_resolution_element
+        )
+    )
+
+    return resolution_by_wavelength_element.mean().item()
 
 
 def convert_spectral_coordinate_by_level_to_by_layer(
@@ -127,17 +141,17 @@ def convert_spectral_coordinate_by_level_to_by_layer(
 
 
 def calculate_spectral_quantity_at_wavelength_bin_midpoints(
-    spectral_quantity: xr.DataArray,
-) -> xr.DataArray:
-    midbin_wavelengths: xr.DataArray = convert_spectral_coordinate_by_level_to_by_layer(
-        spectral_quantity.wavelength
+    spectral_quantity: DataArrayWithDimensions[" wavelength"],
+) -> DataArrayWithDimensions[" wavelength"]:
+    midbin_wavelengths: DataArrayWithDimensions[" wavelength"] = (
+        convert_spectral_coordinate_by_level_to_by_layer(spectral_quantity.wavelength)
     )
 
-    midbin_fluxes_as_array: np.ndarray = (
+    midbin_fluxes_as_array: Float[np.ndarray, " wavelength-1"] = (
         spectral_quantity.data[1:] + spectral_quantity.data[:-1]
     ) / 2
 
-    midbin_fluxes: xr.DataArray = xr.DataArray(
+    midbin_fluxes: DataArrayWithDimensions[" wavelength"] = xr.DataArray(
         data=midbin_fluxes_as_array,
         dims=("wavelength",),
         coords={"wavelength": midbin_wavelengths},
@@ -149,19 +163,22 @@ def calculate_spectral_quantity_at_wavelength_bin_midpoints(
 
 
 def calculate_spectrally_integrated_flux(
-    spectral_dataarray: xr.DataArray, flux_wavelength_units: str = "cm"
-) -> xr.DataArray:
-    midbin_fluxes: xr.DataArray = (
+    spectral_dataarray: DataArrayWithDimensions[" wavelength"],
+    flux_wavelength_units: str = "cm",
+) -> DataArrayWithDimensions[" wavelength"]:
+    midbin_fluxes: DataArrayWithDimensions[" wavelength"] = (
         calculate_spectral_quantity_at_wavelength_bin_midpoints(spectral_dataarray)
     )
 
-    delta_wavelengths: xr.DataArray = (
+    delta_wavelengths: DataArrayWithDimensions[" wavelength"] = (
         spectral_dataarray.wavelength.diff("wavelength")
         .assign_coords(wavelength=midbin_fluxes.wavelength)
         .rename("delta_wavelength")
         .assign_attrs(units=flux_wavelength_units)
     ).fillna(0.0)
 
-    spectrally_integrated_flux: xr.DataArray = midbin_fluxes * delta_wavelengths
+    spectrally_integrated_flux: DataArrayWithDimensions[" wavelength"] = (
+        midbin_fluxes * delta_wavelengths
+    )
 
     return spectrally_integrated_flux

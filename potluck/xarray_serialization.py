@@ -1,4 +1,4 @@
-from typing import Optional, TypeAlias
+from typing import TypeAlias
 
 import msgspec
 import xarray as xr
@@ -48,7 +48,7 @@ class XarrayDataset(msgspec.Struct):
     dims: XarrayDimension
     data_vars: dict[str, XarrayDataArray]
     coords: XarrayCoordinate
-    attrs: Optional[AttrsType]
+    attrs: AttrsType | None
 
 
 def convert_xarray_to_msgspec(dataset: xr.Dataset) -> dict:

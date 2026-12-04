@@ -2,14 +2,13 @@ from typing import Protocol, TypeAlias
 
 import msgspec
 import numpy as np
-
-from potluck.basic_types import Shape, TemperatureValue
+from jaxtyping import Float
 
 
 class TemperatureModel(Protocol):
     def __call__(
-        self, profile_log_pressures: np.ndarray[Shape, np.float64]
-    ) -> np.ndarray[Shape, TemperatureValue]: ...
+        self, profile_log_pressures: Float[np.ndarray, " level"]
+    ) -> Float[np.ndarray, " level"]: ...
 
 
 TemperatureModelInputs: TypeAlias = msgspec.Struct
