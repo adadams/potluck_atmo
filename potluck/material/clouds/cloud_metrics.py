@@ -499,6 +499,9 @@ def compute_cloud_log_normal_particle_distribution_opacities(
 
     """
 
+    # The width is the natural log of the geometric standard deviation, ln(sigma_g), as
+    # in petitRADTRANS, although potluck names the parameter
+    # log10_particle_distribution_standard_deviation. Todo to fix the name.
     diff = jnp.log(cloud_particles_radii[:, None, None] / cloud_particles_mean_radii)
 
     dn_dr = (  # TODO: check comment. (n_radii, n_layers, n_clouds)

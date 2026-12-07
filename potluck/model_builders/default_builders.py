@@ -21,18 +21,7 @@ from potluck.basic_types import (
     PositiveValue,
     PressureDimension,
 )
-from potluck.radiative_transfer.calculate_RT import (
-    calculate_emitted_fluxes_without_clouds_via_two_stream,
-    calculate_observed_fluxes_with_power_law_clouds_via_two_stream,
-    calculate_observed_fluxes_without_clouds_via_two_stream,
-    calculate_observed_transmission_spectrum,
-)
-from potluck.opacities.compile_crosssection_data import (
-    curate_cloud_crosssection_catalog,
-    curate_gas_crosssection_catalog,
-)
 from potluck.constants_and_conversions import AMU_IN_GRAMS
-from potluck.vertical.density import calculate_mass_from_radius_and_surface_gravity
 from potluck.material.absorbing.Hminus_functions import (
     calculate_h_minus_mixing_ratios,
     calculate_h_minus_opacity_factors,
@@ -57,6 +46,16 @@ from potluck.material.mixing_ratios import (
     generate_two_level_mixing_ratios_by_level,
     generate_uniform_mixing_ratios,
 )
+from potluck.opacities.compile_crosssection_data import (
+    curate_cloud_crosssection_catalog,
+    curate_gas_crosssection_catalog,
+)
+from potluck.radiative_transfer.calculate_RT import (
+    calculate_emitted_fluxes_without_clouds_via_two_stream,
+    calculate_observed_fluxes_with_power_law_clouds_via_two_stream,
+    calculate_observed_fluxes_without_clouds_via_two_stream,
+    calculate_observed_transmission_spectrum,
+)
 from potluck.spectrum.bin import resample_spectral_quantity_to_new_wavelengths
 from potluck.temperature.protocols import (
     TemperatureModel,
@@ -69,6 +68,7 @@ from potluck.vertical.altitude import (
     convert_coordinate_by_level_to_by_layer,
     convert_datatree_by_pressure_levels_to_pressure_layers,
 )
+from potluck.vertical.density import calculate_mass_from_radius_and_surface_gravity
 from potluck.xarray_functional_wrappers import (
     Dimensionalize,
     XarrayStructure,
@@ -550,6 +550,7 @@ class SlabCloudInputs(msgspec.Struct):
     pressure_units: str
     mean_particle_radius: float
     radius_units: str
+    # Despite its name, this is ln(sigma_g).
     log10_particle_distribution_standard_deviation: float = 0.5
     additional_attributes: AttrsType | None = msgspec.field(default_factory=dict)
 

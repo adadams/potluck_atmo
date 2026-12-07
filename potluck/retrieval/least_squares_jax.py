@@ -1,26 +1,25 @@
-from collections.abc import Callable
+import json
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Final
 
 import jax
 import numpy as np
 from jax import Array
 from jax import numpy as jnp
-from jaxtyping import Complex, Float
+from jaxtyping import Complex, Float, Int
 from scipy.optimize import OptimizeResult, least_squares
 
 from potluck.radiative_transfer.calculate_RT_jax import (
-    EMISSION_SOLVERS,
     JAXCloudStaticInputs,
-    JAXDynamicInputs,
     JAXStaticInputs,
-    calculate_observed_fluxes_without_clouds_via_two_stream,
 )
-from potluck.material.gases.molecular_metrics_jax import H_MINUS_SPECIES_ORDER
 from potluck.retrieval.likelihood_jax import (
     FAILED_NEGATIVE_LOG_LIKELIHOOD,
     DynamicInputs,
     LikelihoodFunctions,
+    calculate_number_of_error_inflation_parameters,
     compile_likelihood_functions,
     minimize_negative_log_likelihood,
 )
@@ -34,409 +33,254 @@ from potluck.retrieval.parameters import (
 )
 
 FAILED_RESIDUAL: Final[float] = 1.0e12
+UNIT_CUBE_BOUND_TOLERANCE: Final[float] = 1.0e-4
 
 
 # TODO: docstring (no description yet).
-@dataclass
-class DynamicInputSizes:
-    number_of_temperature_levels: int
-    number_of_temperature_layers: int
-    number_of_species: int
-    number_of_layers: int
-    number_of_packed_inputs: int
-
-
-# TODO: docstring (no description yet).
-def calculate_dynamic_input_sizes(
-    dynamic_inputs: JAXDynamicInputs,
-) -> DynamicInputSizes:
-    number_of_temperature_levels: int = dynamic_inputs.temperatures_by_level.shape[0]
-    number_of_temperature_layers: int = dynamic_inputs.temperatures_by_layer.shape[0]
-    number_of_species: int = dynamic_inputs.number_densities.shape[0]
-    number_of_layers: int = dynamic_inputs.number_densities.shape[1]
-
-    number_of_packed_inputs: int = (
-        number_of_temperature_levels
-        + number_of_temperature_layers
-        + number_of_species * number_of_layers
-        + number_of_layers
-        + len(H_MINUS_SPECIES_ORDER) * number_of_layers
-        + number_of_layers
-        + 1
+def generate_forward_mode_jacobian_function(
+    function_of_parameters: Callable[
+        [Float[Array, " parameter"]], Float[Array, " output"]
+    ],
+    number_of_parameters: int,
+    batch_size: int = 1,
+) -> Callable[[Float[Array, " parameter"]], Float[Array, "output parameter"]]:
+    parameter_directions: Float[Array, "parameter parameter"] = jnp.eye(
+        number_of_parameters
     )
 
-    dynamic_input_sizes: DynamicInputSizes = DynamicInputSizes(
-        number_of_temperature_levels=number_of_temperature_levels,
-        number_of_temperature_layers=number_of_temperature_layers,
-        number_of_species=number_of_species,
-        number_of_layers=number_of_layers,
-        number_of_packed_inputs=number_of_packed_inputs,
-    )
-
-    return dynamic_input_sizes
-
-
-# TODO: docstring (no description yet).
-def pack_dynamic_inputs(
-    dynamic_inputs: JAXDynamicInputs,
-) -> Float[np.ndarray, " packed_input"]:
-    packed_dynamic_inputs: Float[np.ndarray, " packed_input"] = np.concatenate(
-        [
-            np.array(dynamic_inputs.temperatures_by_level, dtype=float).ravel(),
-            np.array(dynamic_inputs.temperatures_by_layer, dtype=float).ravel(),
-            np.array(dynamic_inputs.number_densities, dtype=float).ravel(),
-            np.array(
-                dynamic_inputs.filler_number_densities_by_layer, dtype=float
-            ).ravel(),
-            np.array(dynamic_inputs.h_minus_number_densities, dtype=float).ravel(),
-            np.array(dynamic_inputs.path_lengths, dtype=float).ravel(),
-            np.array(dynamic_inputs.planet_radius_in_cm, dtype=float).ravel(),
-        ]
-    )
-
-    return packed_dynamic_inputs
-
-
-# TODO: docstring (no description yet).
-def generate_flux_and_jacobian_vector_product_functions(
-    static_inputs: JAXStaticInputs,
-    pressures_by_level: Float[Array, " level"],
-    pressures_by_layer: Float[Array, " layer"],
-    distance_to_system_in_cm: Float[Array, ""],
-    dynamic_input_sizes: DynamicInputSizes,
-) -> tuple[Callable, Callable]:
-    end_of_temperatures_by_level: int = dynamic_input_sizes.number_of_temperature_levels
-    end_of_temperatures_by_layer: int = (
-        end_of_temperatures_by_level + dynamic_input_sizes.number_of_temperature_layers
-    )
-    end_of_number_densities: int = (
-        end_of_temperatures_by_layer
-        + dynamic_input_sizes.number_of_species * dynamic_input_sizes.number_of_layers
-    )
-    end_of_filler_number_densities: int = (
-        end_of_number_densities + dynamic_input_sizes.number_of_layers
-    )
-    end_of_h_minus_number_densities: int = (
-        end_of_filler_number_densities
-        + len(H_MINUS_SPECIES_ORDER) * dynamic_input_sizes.number_of_layers
-    )
-    end_of_path_lengths: int = (
-        end_of_h_minus_number_densities + dynamic_input_sizes.number_of_layers
-    )
-
-    def calculate_flux_from_packed_dynamic_inputs(
-        packed_dynamic_inputs: Float[Array, " packed_input"],
-    ) -> Float[Array, " wavelength"]:
-        observed_fluxes: Float[Array, " wavelength"] = (
-            calculate_observed_fluxes_without_clouds_via_two_stream(
-                static_inputs.crosssection_catalog,
-                static_inputs.catalog_temperatures,
-                static_inputs.catalog_pressures,
-                static_inputs.wavelengths_in_cm,
-                static_inputs.stream_cosine_angles,
-                static_inputs.stream_weights,
-                static_inputs.h2_filler_fraction,
-                packed_dynamic_inputs[:end_of_temperatures_by_level],
-                pressures_by_level,
-                packed_dynamic_inputs[
-                    end_of_temperatures_by_level:end_of_temperatures_by_layer
-                ],
-                pressures_by_layer,
-                packed_dynamic_inputs[
-                    end_of_temperatures_by_layer:end_of_number_densities
-                ].reshape(
-                    dynamic_input_sizes.number_of_species,
-                    dynamic_input_sizes.number_of_layers,
-                ),
-                packed_dynamic_inputs[
-                    end_of_number_densities:end_of_filler_number_densities
-                ],
-                packed_dynamic_inputs[
-                    end_of_filler_number_densities:end_of_h_minus_number_densities
-                ].reshape(
-                    len(H_MINUS_SPECIES_ORDER),
-                    dynamic_input_sizes.number_of_layers,
-                ),
-                packed_dynamic_inputs[
-                    end_of_h_minus_number_densities:end_of_path_lengths
-                ],
-                packed_dynamic_inputs[end_of_path_lengths],
-                distance_to_system_in_cm,
-                static_inputs.H2_collision_induced_absorption_tables,
-                emission_solver=EMISSION_SOLVERS[static_inputs.emission_solver_name],
+    def calculate_jacobian(
+        parameters: Float[Array, " parameter"],
+    ) -> Float[Array, "output parameter"]:
+        def calculate_directional_derivative(
+            parameter_direction: Float[Array, " parameter"],
+        ) -> Float[Array, " output"]:
+            _, directional_derivative = jax.jvp(
+                function_of_parameters, (parameters,), (parameter_direction,)
             )
+
+            return directional_derivative
+
+        jacobian_by_parameter: Float[Array, "parameter output"] = jax.lax.map(
+            calculate_directional_derivative,
+            parameter_directions,
+            batch_size=batch_size,
         )
+        jacobian: Float[Array, "output parameter"] = jacobian_by_parameter.T
 
-        return observed_fluxes
+        return jacobian
 
-    def calculate_flux_jacobian_vector_product(
-        packed_dynamic_inputs: Float[Array, " packed_input"],
-        tangent: Float[Array, " packed_input"],
-    ) -> Float[Array, " wavelength"]:
-        _, jacobian_vector_product = jax.jvp(
-            calculate_flux_from_packed_dynamic_inputs,
-            (packed_dynamic_inputs,),
-            (tangent,),
-        )
+    return calculate_jacobian
 
-        return jacobian_vector_product
 
-    jitted_flux_function: Callable = jax.jit(calculate_flux_from_packed_dynamic_inputs)
-    jitted_jacobian_vector_product_function: Callable = jax.jit(
-        calculate_flux_jacobian_vector_product
+# TODO: docstring (no description yet).
+def calculate_covariance_from_curvature(
+    curvature: Float[np.ndarray, "parameter parameter"],
+) -> tuple[Float[np.ndarray, "parameter parameter"], float]:
+    diagonal_scales: Float[np.ndarray, " parameter"] = np.sqrt(np.diag(curvature))
+    normalized_curvature: Float[np.ndarray, "parameter parameter"] = curvature / (
+        diagonal_scales[:, None] * diagonal_scales[None, :]
+    )
+    condition_number: float = float(np.linalg.cond(normalized_curvature))
+
+    normalized_covariance: Float[np.ndarray, "parameter parameter"] = np.linalg.inv(
+        normalized_curvature
+    )
+    covariance: Float[np.ndarray, "parameter parameter"] = normalized_covariance / (
+        diagonal_scales[:, None] * diagonal_scales[None, :]
     )
 
-    return jitted_flux_function, jitted_jacobian_vector_product_function
+    return covariance, condition_number
 
 
 # TODO: docstring (no description yet).
-@dataclass(frozen=True)
-class FiniteDifferenceStencil:
-    kind: str
-    first_point_index: int
-    second_point_index: int | None
-    denominator: float
+def convert_covariance_to_correlation(
+    covariance: Float[np.ndarray, "parameter parameter"],
+) -> Float[np.ndarray, "parameter parameter"]:
+    standard_deviations: Float[np.ndarray, " parameter"] = np.sqrt(np.diag(covariance))
+    correlation: Float[np.ndarray, "parameter parameter"] = covariance / (
+        standard_deviations[:, None] * standard_deviations[None, :]
+    )
 
-
-# TODO: docstring (no description yet).
-def build_finite_difference_points_and_stencils(
-    central_unit_cube_values: Float[np.ndarray, " parameter"],
-    finite_difference_step: float,
-) -> tuple[list[Float[np.ndarray, " parameter"]], list[FiniteDifferenceStencil]]:
-    perturbed_points: list[Float[np.ndarray, " parameter"]] = []
-    stencils: list[FiniteDifferenceStencil] = []
-
-    for parameter_index in range(central_unit_cube_values.size):
-        if (
-            central_unit_cube_values[parameter_index] - finite_difference_step >= 0.0
-            and central_unit_cube_values[parameter_index] + finite_difference_step
-            <= 1.0
-        ):
-            point_below: Float[np.ndarray, " parameter"] = (
-                central_unit_cube_values.copy()
-            )
-            point_below[parameter_index] -= finite_difference_step
-
-            point_above: Float[np.ndarray, " parameter"] = (
-                central_unit_cube_values.copy()
-            )
-            point_above[parameter_index] += finite_difference_step
-
-            first_point_index: int = len(perturbed_points)
-            perturbed_points.extend((point_below, point_above))
-
-            stencils.append(
-                FiniteDifferenceStencil(
-                    kind="central",
-                    first_point_index=first_point_index,
-                    second_point_index=first_point_index + 1,
-                    denominator=2.0 * finite_difference_step,
-                )
-            )
-
-        else:
-            room_below: float = central_unit_cube_values[parameter_index]
-            room_above: float = 1.0 - central_unit_cube_values[parameter_index]
-
-            signed_step: float = (
-                min(finite_difference_step, room_above)
-                if room_above >= room_below
-                else -min(finite_difference_step, room_below)
-            )
-
-            offset_point: Float[np.ndarray, " parameter"] = (
-                central_unit_cube_values.copy()
-            )
-            offset_point[parameter_index] += signed_step
-
-            first_point_index: int = len(perturbed_points)
-            perturbed_points.append(offset_point)
-
-            stencils.append(
-                FiniteDifferenceStencil(
-                    kind="one-sided",
-                    first_point_index=first_point_index,
-                    second_point_index=None,
-                    denominator=signed_step,
-                )
-            )
-
-    return perturbed_points, stencils
+    return correlation
 
 
 @dataclass
 class LeastSquaresProblem:
-    """
-    TRF least squares. In hybrid mode, it takes finite differences through a
-    parameter-to-inputs function that need not be traceable, combined with a JVP through
-    the RT. In JAX-native mode it uses `jax.jacfwd` through everything.
-    """
-
+    # TODO: docstring
     parameter_specifications: list[ParameterSpecification]
-    vertical_structure_model: Callable[
-        [Float[np.ndarray, " parameter"]], JAXDynamicInputs
-    ]
-    static_inputs: JAXStaticInputs
+    flux_function: Callable[[Float[Array, " parameter"]], Float[Array, " data_point"]]
     data_fluxes: Float[np.ndarray, " data_point"]
     data_errors: Float[np.ndarray, " data_point"]
-    pressures_by_level: Float[Array, " level"]
-    pressures_by_layer: Float[Array, " layer"]
-    distance_to_system_in_cm: Float[Array, ""]
-    finite_difference_step: float = 1e-4
-    use_jax_native: bool = False
+    fixed_parameter_names: Sequence[str] = ()
+    include_normal_priors: bool = True
+    derived_quantity_function: (
+        Callable[[Float[Array, " parameter"]], Float[Array, " derived_quantity"]] | None
+    ) = None
+    derived_quantity_names: Sequence[str] = ()
+    jacobian_batch_size: int = 1
 
     names: list[str] = field(init=False)
     initial_values: Float[np.ndarray, " parameter"] = field(init=False)
     lower_bounds: Float[np.ndarray, " parameter"] = field(init=False)
     upper_bounds: Float[np.ndarray, " parameter"] = field(init=False)
-    number_of_parameters: int = field(init=False)
+    fitted_parameter_indices: list[int] = field(init=False)
+    fitted_parameter_names: list[str] = field(init=False)
+    fitted_parameter_ranges: Float[np.ndarray, " fitted_parameter"] = field(init=False)
     prior_indices: list[int] = field(init=False)
+    number_of_fitted_parameters: int = field(init=False)
     number_of_priors: int = field(init=False)
-    dynamic_input_sizes: DynamicInputSizes = field(init=False)
-    flux_function: Callable = field(init=False)
-    jacobian_vector_product_function: Callable = field(init=False)
     number_of_data_points: int = field(init=False)
-    native_flux_function: Callable = field(init=False)
-    native_jacobian_function: Callable = field(init=False)
+    fitted_flux_function: Callable = field(init=False)
+    fitted_flux_jacobian_function: Callable = field(init=False)
+    derived_quantity_jacobian_function: Callable | None = field(init=False)
 
     def __post_init__(self) -> None:
         self.names, self.initial_values, self.lower_bounds, self.upper_bounds = (
             make_arrays(self.parameter_specifications)
         )
-        self.number_of_parameters: int = len(self.parameter_specifications)
-        self.prior_indices: list[int] = find_normal_prior_indices(
-            self.parameter_specifications
+
+        unknown_fixed_parameter_names: list[str] = [
+            fixed_parameter_name
+            for fixed_parameter_name in self.fixed_parameter_names
+            if fixed_parameter_name not in self.names
+        ]
+        if unknown_fixed_parameter_names:
+            raise ValueError(
+                f"Fixed parameters {unknown_fixed_parameter_names} are not among the "
+                "model parameters."
+            )
+
+        self.fitted_parameter_indices: list[int] = [
+            parameter_index
+            for parameter_index, parameter_name in enumerate(self.names)
+            if parameter_name not in self.fixed_parameter_names
+        ]
+        self.fitted_parameter_names: list[str] = [
+            self.names[parameter_index]
+            for parameter_index in self.fitted_parameter_indices
+        ]
+        self.fitted_parameter_ranges: Float[np.ndarray, " fitted_parameter"] = (
+            self.upper_bounds - self.lower_bounds
+        )[self.fitted_parameter_indices]
+        self.number_of_fitted_parameters: int = len(self.fitted_parameter_indices)
+
+        self.prior_indices: list[int] = (
+            [
+                prior_index
+                for prior_index in find_normal_prior_indices(
+                    self.parameter_specifications
+                )
+                if prior_index in self.fitted_parameter_indices
+            ]
+            if self.include_normal_priors
+            else []
         )
         self.number_of_priors: int = len(self.prior_indices)
         self.number_of_data_points: int = len(self.data_fluxes)
 
-        reference_dynamic_inputs: JAXDynamicInputs = self.vertical_structure_model(
+        fixed_physical_parameters: Float[Array, " parameter"] = jnp.array(
             self.initial_values
         )
-        self.dynamic_input_sizes: DynamicInputSizes = calculate_dynamic_input_sizes(
-            reference_dynamic_inputs
+        fitted_parameter_indices_as_array: Int[Array, " fitted_parameter"] = jnp.array(
+            self.fitted_parameter_indices
         )
 
-        if self.use_jax_native:
-            self.initialize_jax_native_mode()
-        else:
-            self.initialize_hybrid_mode(reference_dynamic_inputs)
-
-    def initialize_hybrid_mode(
-        self, reference_dynamic_inputs: JAXDynamicInputs
-    ) -> None:
-        self.flux_function, self.jacobian_vector_product_function = (
-            generate_flux_and_jacobian_vector_product_functions(
-                static_inputs=self.static_inputs,
-                pressures_by_level=self.pressures_by_level,
-                pressures_by_layer=self.pressures_by_layer,
-                distance_to_system_in_cm=self.distance_to_system_in_cm,
-                dynamic_input_sizes=self.dynamic_input_sizes,
+        def calculate_flux_from_fitted_parameters(
+            fitted_physical_parameters: Float[Array, " fitted_parameter"],
+        ) -> Float[Array, " data_point"]:
+            physical_parameters: Float[Array, " parameter"] = (
+                fixed_physical_parameters.at[fitted_parameter_indices_as_array].set(
+                    fitted_physical_parameters
+                )
             )
-        )
-
-        reference_packed_inputs: Float[Array, " packed_input"] = jnp.array(
-            pack_dynamic_inputs(reference_dynamic_inputs)
-        )
-
-        print("  Warming up JIT flux...", end=" ", flush=True)
-        np.array(self.flux_function(reference_packed_inputs))
-        print("done.")
-
-        print("  Warming up JIT JVP...", end=" ", flush=True)
-        np.array(
-            self.jacobian_vector_product_function(
-                reference_packed_inputs, jnp.zeros_like(reference_packed_inputs)
-            )
-        )
-        print("done.")
-
-    def initialize_jax_native_mode(self) -> None:
-        def calculate_flux_from_physical_parameters(
-            physical_parameters: Float[Array, " parameter"],
-        ) -> Float[Array, " wavelength"]:
-            dynamic_inputs: JAXDynamicInputs = self.vertical_structure_model(
+            model_fluxes: Float[Array, " data_point"] = self.flux_function(
                 physical_parameters
             )
 
-            observed_fluxes: Float[Array, " wavelength"] = (
-                calculate_observed_fluxes_without_clouds_via_two_stream(
-                    self.static_inputs.crosssection_catalog,
-                    self.static_inputs.catalog_temperatures,
-                    self.static_inputs.catalog_pressures,
-                    self.static_inputs.wavelengths_in_cm,
-                    self.static_inputs.stream_cosine_angles,
-                    self.static_inputs.stream_weights,
-                    self.static_inputs.h2_filler_fraction,
-                    dynamic_inputs.temperatures_by_level,
-                    self.pressures_by_level,
-                    dynamic_inputs.temperatures_by_layer,
-                    self.pressures_by_layer,
-                    dynamic_inputs.number_densities,
-                    dynamic_inputs.filler_number_densities_by_layer,
-                    dynamic_inputs.h_minus_number_densities,
-                    dynamic_inputs.path_lengths,
-                    dynamic_inputs.planet_radius_in_cm,
-                    self.distance_to_system_in_cm,
-                    self.static_inputs.H2_collision_induced_absorption_tables,
-                    emission_solver=EMISSION_SOLVERS[
-                        self.static_inputs.emission_solver_name
-                    ],
-                )
+            return model_fluxes
+
+        self.fitted_flux_function: Callable = jax.jit(
+            calculate_flux_from_fitted_parameters
+        )
+        self.fitted_flux_jacobian_function: Callable = jax.jit(
+            generate_forward_mode_jacobian_function(
+                calculate_flux_from_fitted_parameters,
+                self.number_of_fitted_parameters,
+                batch_size=self.jacobian_batch_size,
             )
-
-            return observed_fluxes
-
-        self.native_flux_function: Callable = jax.jit(
-            calculate_flux_from_physical_parameters
-        )
-        self.native_jacobian_function: Callable = jax.jit(
-            jax.jacfwd(calculate_flux_from_physical_parameters)
         )
 
-        initial_values: Float[Array, " parameter"] = jnp.array(self.initial_values)
+        if self.derived_quantity_function is not None:
 
-        print("  Warming up JIT native flux...", end=" ", flush=True)
-        np.array(self.native_flux_function(initial_values))
-        print("done.")
-
-        print("  Warming up JIT native Jacobian...", end=" ", flush=True)
-        np.array(self.native_jacobian_function(initial_values))
-        print("done.")
-
-    def calculate_residuals(
-        self, unit_cube_values: Float[np.ndarray, " parameter"]
-    ) -> Float[np.ndarray, " data_point+prior"]:
-        physical_parameters: Float[np.ndarray, " parameter"] = from_unit_cube(
-            unit_cube_values, self.lower_bounds, self.upper_bounds
-        )
-
-        try:
-            if self.use_jax_native:
-                model_fluxes: Float[np.ndarray, " data_point"] = np.array(
-                    self.native_flux_function(jnp.array(physical_parameters))
-                )
-            else:
-                model_fluxes: Float[np.ndarray, " data_point"] = np.array(
-                    self.flux_function(
-                        jnp.array(
-                            pack_dynamic_inputs(
-                                self.vertical_structure_model(physical_parameters)
-                            )
-                        )
+            def calculate_derived_quantities_from_fitted_parameters(
+                fitted_physical_parameters: Float[Array, " fitted_parameter"],
+            ) -> Float[Array, " derived_quantity"]:
+                physical_parameters: Float[Array, " parameter"] = (
+                    fixed_physical_parameters.at[fitted_parameter_indices_as_array].set(
+                        fitted_physical_parameters
                     )
                 )
+                derived_quantities: Float[Array, " derived_quantity"] = (
+                    self.derived_quantity_function(physical_parameters)
+                )
 
-            if not np.all(np.isfinite(model_fluxes)):
-                raise ValueError("The model flux has non-finite values.")
+                return derived_quantities
 
-        except Exception as model_failure:
-            print(
-                f"  MODEL_FAILURE: {type(model_failure).__name__}: {model_failure}",
-                flush=True,
+            self.derived_quantity_jacobian_function: Callable | None = jax.jit(
+                generate_forward_mode_jacobian_function(
+                    calculate_derived_quantities_from_fitted_parameters,
+                    self.number_of_fitted_parameters,
+                    batch_size=self.jacobian_batch_size,
+                )
             )
+        else:
+            self.derived_quantity_jacobian_function: Callable | None = None
 
-            failed_residuals: Float[np.ndarray, " data_point+prior"] = np.full(
+        fitted_initial_values: Float[Array, " fitted_parameter"] = jnp.array(
+            self.initial_values[self.fitted_parameter_indices]
+        )
+
+        print("  Warming up JIT flux...", end=" ", flush=True)
+        np.array(self.fitted_flux_function(fitted_initial_values))
+        print("done.")
+
+        print("  Warming up JIT flux Jacobian...", end=" ", flush=True)
+        np.array(self.fitted_flux_jacobian_function(fitted_initial_values))
+        print("done.")
+
+    def convert_fitted_unit_cube_to_physical_parameters(
+        self, fitted_unit_cube_values: Float[np.ndarray, " fitted_parameter"]
+    ) -> Float[np.ndarray, " parameter"]:
+        physical_parameters: Float[np.ndarray, " parameter"] = (
+            self.initial_values.copy()
+        )
+        physical_parameters[self.fitted_parameter_indices] = from_unit_cube(
+            fitted_unit_cube_values,
+            self.lower_bounds[self.fitted_parameter_indices],
+            self.upper_bounds[self.fitted_parameter_indices],
+        )
+
+        return physical_parameters
+
+    def calculate_residuals(
+        self, fitted_unit_cube_values: Float[np.ndarray, " fitted_parameter"]
+    ) -> Float[np.ndarray, " residual"]:
+        physical_parameters: Float[np.ndarray, " parameter"] = (
+            self.convert_fitted_unit_cube_to_physical_parameters(
+                fitted_unit_cube_values
+            )
+        )
+
+        model_fluxes: Float[np.ndarray, " data_point"] = np.array(
+            self.fitted_flux_function(
+                jnp.array(physical_parameters[self.fitted_parameter_indices])
+            )
+        )
+
+        if not np.all(np.isfinite(model_fluxes)):
+            print("  MODEL_FAILURE: the model flux has non-finite values.", flush=True)
+
+            failed_residuals: Float[np.ndarray, " residual"] = np.full(
                 self.number_of_data_points + self.number_of_priors, FAILED_RESIDUAL
             )
 
@@ -452,147 +296,126 @@ class LeastSquaresProblem:
             )
         )
 
-        residuals: Float[np.ndarray, " data_point+prior"] = np.concatenate(
+        residuals: Float[np.ndarray, " residual"] = np.concatenate(
             [data_residuals, prior_residuals]
         )
 
         return residuals
 
-    def calculate_residual_jacobian(
-        self, unit_cube_values: Float[np.ndarray, " parameter"]
-    ) -> Float[np.ndarray, "data_point+prior parameter"]:
-        physical_parameters: Float[np.ndarray, " parameter"] = from_unit_cube(
-            unit_cube_values, self.lower_bounds, self.upper_bounds
+    def calculate_residual_jacobian_in_physical_parameters(
+        self, physical_parameters: Float[np.ndarray, " parameter"]
+    ) -> Float[np.ndarray, "residual fitted_parameter"]:
+        flux_jacobian: Float[np.ndarray, "data_point fitted_parameter"] = np.array(
+            self.fitted_flux_jacobian_function(
+                jnp.array(physical_parameters[self.fitted_parameter_indices])
+            )
+        )
+        data_jacobian: Float[np.ndarray, "data_point fitted_parameter"] = (
+            flux_jacobian / self.data_errors[:, None]
         )
 
-        if self.use_jax_native:
-            try:
-                flux_derivatives_in_physical_parameters: Float[
-                    np.ndarray, "data_point parameter"
-                ] = np.array(
-                    self.native_jacobian_function(jnp.array(physical_parameters))
-                )
-            except Exception:
-                failed_residual_jacobian: Float[
-                    np.ndarray, "data_point+prior parameter"
-                ] = np.zeros(
-                    (
-                        self.number_of_data_points + self.number_of_priors,
-                        self.number_of_parameters,
-                    )
-                )
-
-                return failed_residual_jacobian
-
-            flux_derivatives_in_unit_cube: Float[np.ndarray, "data_point parameter"] = (
-                flux_derivatives_in_physical_parameters
-                * (self.upper_bounds - self.lower_bounds)[None, :]
-            )
-
-        else:
-            try:
-                central_packed_inputs: Float[np.ndarray, " packed_input"] = (
-                    pack_dynamic_inputs(
-                        self.vertical_structure_model(physical_parameters)
-                    )
-                )
-            except Exception:
-                failed_residual_jacobian: Float[
-                    np.ndarray, "data_point+prior parameter"
-                ] = np.zeros(
-                    (
-                        self.number_of_data_points + self.number_of_priors,
-                        self.number_of_parameters,
-                    )
-                )
-
-                return failed_residual_jacobian
-
-            perturbed_points, stencils = build_finite_difference_points_and_stencils(
-                np.asarray(unit_cube_values, dtype=float), self.finite_difference_step
-            )
-
-            perturbed_packed_inputs: list[Float[np.ndarray, " packed_input"]] = []
-            for perturbed_point in perturbed_points:
-                try:
-                    perturbed_packed_inputs.append(
-                        pack_dynamic_inputs(
-                            self.vertical_structure_model(
-                                from_unit_cube(
-                                    perturbed_point,
-                                    self.lower_bounds,
-                                    self.upper_bounds,
-                                )
-                            )
-                        )
-                    )
-                except Exception:
-                    perturbed_packed_inputs.append(central_packed_inputs)
-
-            flux_derivatives_in_unit_cube: Float[np.ndarray, "data_point parameter"] = (
-                np.zeros((self.number_of_data_points, self.number_of_parameters))
-            )
-
-            for parameter_index, stencil in enumerate(stencils):
-                tangent: Float[np.ndarray, " packed_input"] = (
-                    (
-                        perturbed_packed_inputs[stencil.second_point_index]
-                        - perturbed_packed_inputs[stencil.first_point_index]
-                    )
-                    / stencil.denominator
-                    if stencil.kind == "central"
-                    else (
-                        perturbed_packed_inputs[stencil.first_point_index]
-                        - central_packed_inputs
-                    )
-                    / stencil.denominator
-                )
-
-                flux_derivatives_in_unit_cube[:, parameter_index] = np.array(
-                    self.jacobian_vector_product_function(
-                        jnp.array(central_packed_inputs), jnp.array(tangent)
-                    )
-                )
-
-        data_jacobian: Float[np.ndarray, "data_point parameter"] = (
-            1.0 / self.data_errors
-        )[:, None] * flux_derivatives_in_unit_cube
-
-        prior_jacobian: Float[np.ndarray, "prior parameter"] = np.zeros(
-            (self.number_of_priors, self.number_of_parameters)
+        prior_jacobian: Float[np.ndarray, "prior fitted_parameter"] = np.zeros(
+            (self.number_of_priors, self.number_of_fitted_parameters)
         )
         for prior_row, prior_index in enumerate(self.prior_indices):
-            prior_jacobian[prior_row, prior_index] = (
-                self.upper_bounds[prior_index] - self.lower_bounds[prior_index]
-            ) / self.parameter_specifications[prior_index].prior_standard_deviation
+            prior_jacobian[
+                prior_row, self.fitted_parameter_indices.index(prior_index)
+            ] = (
+                1.0
+                / self.parameter_specifications[prior_index].prior_standard_deviation
+            )
 
-        residual_jacobian: Float[np.ndarray, "data_point+prior parameter"] = np.vstack(
+        residual_jacobian: Float[np.ndarray, "residual fitted_parameter"] = np.vstack(
             [data_jacobian, prior_jacobian]
         )
 
         return residual_jacobian
 
-    def minimize_squared_residuals(
+    def calculate_residual_jacobian(
+        self, fitted_unit_cube_values: Float[np.ndarray, " fitted_parameter"]
+    ) -> Float[np.ndarray, "residual fitted_parameter"]:
+        physical_parameters: Float[np.ndarray, " parameter"] = (
+            self.convert_fitted_unit_cube_to_physical_parameters(
+                fitted_unit_cube_values
+            )
+        )
+
+        residual_jacobian_in_unit_cube: Float[
+            np.ndarray, "residual fitted_parameter"
+        ] = (
+            self.calculate_residual_jacobian_in_physical_parameters(physical_parameters)
+            * self.fitted_parameter_ranges[None, :]
+        )
+
+        if not np.all(np.isfinite(residual_jacobian_in_unit_cube)):
+            print("  MODEL_FAILURE: the Jacobian has non-finite values.", flush=True)
+
+            return np.zeros_like(residual_jacobian_in_unit_cube)
+
+        return residual_jacobian_in_unit_cube
+
+    def minimize_chi_squared(
         self,
-        start_unit_cube_values: Float[np.ndarray, " parameter"] | None = None,
+        start_physical_parameters: Float[np.ndarray, " parameter"] | None = None,
         max_nfev: int = 200,
         ftol: float = 1e-8,
         xtol: float = 5e-6,
         gtol: float = 2e-5,
         verbose: int = 1,
+        best_parameters_filepath: Path | None = None,
     ) -> OptimizeResult:
-        if start_unit_cube_values is None:
-            start_unit_cube_values: Float[np.ndarray, " parameter"] = to_unit_cube(
-                self.initial_values, self.lower_bounds, self.upper_bounds
+        if start_physical_parameters is None:
+            start_physical_parameters: Float[np.ndarray, " parameter"] = (
+                self.initial_values
             )
 
+        lowest_objective: float = np.inf
+
+        def calculate_residuals_and_save_best_parameters(
+            fitted_unit_cube_values: Float[np.ndarray, " fitted_parameter"],
+        ) -> Float[np.ndarray, " residual"]:
+            nonlocal lowest_objective
+
+            residuals: Float[np.ndarray, " residual"] = self.calculate_residuals(
+                fitted_unit_cube_values
+            )
+            objective: float = float(np.sum(residuals**2))
+
+            if best_parameters_filepath is not None and objective < lowest_objective:
+                lowest_objective = objective
+
+                best_physical_parameters: Float[np.ndarray, " parameter"] = (
+                    self.convert_fitted_unit_cube_to_physical_parameters(
+                        fitted_unit_cube_values
+                    )
+                )
+
+                temporary_filepath: Path = best_parameters_filepath.with_suffix(".tmp")
+                temporary_filepath.write_text(
+                    json.dumps(
+                        dict(zip(self.names, map(float, best_physical_parameters))),
+                        indent=2,
+                    )
+                )
+                temporary_filepath.replace(best_parameters_filepath)
+
+            return residuals
+
+        start_fitted_unit_cube_values: Float[np.ndarray, " fitted_parameter"] = np.clip(
+            to_unit_cube(
+                start_physical_parameters, self.lower_bounds, self.upper_bounds
+            )[self.fitted_parameter_indices],
+            0.0,
+            1.0,
+        )
+
         optimization_result: OptimizeResult = least_squares(
-            self.calculate_residuals,
-            start_unit_cube_values,
+            calculate_residuals_and_save_best_parameters,
+            start_fitted_unit_cube_values,
             jac=self.calculate_residual_jacobian,
             bounds=(
-                np.zeros(self.number_of_parameters),
-                np.ones(self.number_of_parameters),
+                np.zeros(self.number_of_fitted_parameters),
+                np.ones(self.number_of_fitted_parameters),
             ),
             method="trf",
             x_scale="jac",
@@ -605,88 +428,175 @@ class LeastSquaresProblem:
 
         return optimization_result
 
-    def calculate_jacobian_diagnostics(
-        self, residual_jacobian: Float[np.ndarray, "data_point+prior parameter"]
+    def build_fit_summary(
+        self, best_fit_parameters: Float[np.ndarray, " parameter"]
     ) -> dict:
-        singular_values: Float[np.ndarray, " parameter"] = np.linalg.svd(
-            np.asarray(residual_jacobian), compute_uv=False
+        fitted_unit_cube_values: Float[np.ndarray, " fitted_parameter"] = to_unit_cube(
+            best_fit_parameters, self.lower_bounds, self.upper_bounds
+        )[self.fitted_parameter_indices]
+
+        residuals: Float[np.ndarray, " residual"] = self.calculate_residuals(
+            fitted_unit_cube_values
         )
-
-        rank_tolerance: float = (
-            np.finfo(float).eps * max(residual_jacobian.shape) * singular_values[0]
-        )
-
-        jacobian_diagnostics: dict = {
-            "rank": int(np.sum(singular_values > rank_tolerance)),
-            "parameter_count": self.number_of_parameters,
-            "condition_number": (
-                float(singular_values[0] / singular_values[-1])
-                if singular_values[-1] > 0
-                else float("inf")
-            ),
-            "singular_values": singular_values.tolist(),
-        }
-
-        return jacobian_diagnostics
-
-    def build_optimization_summary(self, optimization_result: OptimizeResult) -> dict:
-        best_fit_parameters: Float[np.ndarray, " parameter"] = from_unit_cube(
-            optimization_result.x, self.lower_bounds, self.upper_bounds
-        )
-
-        residuals: Float[np.ndarray, " data_point+prior"] = self.calculate_residuals(
-            optimization_result.x
-        )
-
         data_chi_squared: float = float(
             np.sum(residuals[: self.number_of_data_points] ** 2)
         )
-        prior_chi_squared: float = (
-            float(np.sum(residuals[self.number_of_data_points :] ** 2))
-            if self.number_of_priors > 0
-            else 0.0
+        prior_chi_squared: float = float(
+            np.sum(residuals[self.number_of_data_points :] ** 2)
         )
+        degrees_of_freedom: int = max(
+            1, self.number_of_data_points - self.number_of_fitted_parameters
+        )
+        reduced_data_chi_squared: float = data_chi_squared / degrees_of_freedom
 
         parameters_at_bounds: list[str] = [
-            self.names[parameter_index]
-            for parameter_index, unit_cube_value in enumerate(optimization_result.x)
-            if unit_cube_value <= 1e-4 or unit_cube_value >= 1.0 - 1e-4
+            self.fitted_parameter_names[fitted_index]
+            for fitted_index, unit_cube_value in enumerate(fitted_unit_cube_values)
+            if unit_cube_value <= UNIT_CUBE_BOUND_TOLERANCE
+            or unit_cube_value >= 1.0 - UNIT_CUBE_BOUND_TOLERANCE
         ]
 
-        jacobian_diagnostics: dict = self.calculate_jacobian_diagnostics(
-            np.asarray(optimization_result.jac)
+        residual_jacobian: Float[np.ndarray, "residual fitted_parameter"] = (
+            self.calculate_residual_jacobian_in_physical_parameters(best_fit_parameters)
+        )
+        data_jacobian: Float[np.ndarray, "data_point fitted_parameter"] = (
+            residual_jacobian[: self.number_of_data_points]
+        )
+        prior_jacobian: Float[np.ndarray, "prior fitted_parameter"] = residual_jacobian[
+            self.number_of_data_points :
+        ]
+        data_curvature: Float[np.ndarray, "fitted_parameter fitted_parameter"] = (
+            data_jacobian.T @ data_jacobian
+        )
+        normal_prior_curvature: Float[
+            np.ndarray, "fitted_parameter fitted_parameter"
+        ] = prior_jacobian.T @ prior_jacobian
+
+        uniform_prior_precisions: Float[np.ndarray, " fitted_parameter"] = np.array(
+            [
+                0.0
+                if parameter_index in self.prior_indices
+                else 12.0 / parameter_range**2
+                for parameter_index, parameter_range in zip(
+                    self.fitted_parameter_indices, self.fitted_parameter_ranges
+                )
+            ]
+        )
+        uniform_prior_curvature: Float[
+            np.ndarray, "fitted_parameter fitted_parameter"
+        ] = np.diag(uniform_prior_precisions)
+
+        curvatures_by_variant: dict[
+            str, Float[np.ndarray, "fitted_parameter fitted_parameter"]
+        ] = {
+            "unscaled": data_curvature + normal_prior_curvature,
+            "scaled": data_curvature / reduced_data_chi_squared
+            + normal_prior_curvature,
+            "unscaled_with_uniform_priors": data_curvature
+            + normal_prior_curvature
+            + uniform_prior_curvature,
+            "scaled_with_uniform_priors": data_curvature / reduced_data_chi_squared
+            + normal_prior_curvature
+            + uniform_prior_curvature,
+        }
+
+        fitted_best_fit_parameters: Float[Array, " fitted_parameter"] = jnp.array(
+            best_fit_parameters[self.fitted_parameter_indices]
+        )
+        derived_quantity_jacobian: (
+            Float[np.ndarray, "derived_quantity fitted_parameter"] | None
+        ) = (
+            np.array(
+                self.derived_quantity_jacobian_function(fitted_best_fit_parameters)
+            )
+            if self.derived_quantity_jacobian_function is not None
+            else None
         )
 
+        covariance_variants: dict[str, dict] = {}
+        for variant_name, curvature in curvatures_by_variant.items():
+            covariance, condition_number = calculate_covariance_from_curvature(
+                curvature
+            )
+            covariance_variant: dict = {
+                "condition_number": condition_number,
+                "standard_errors": dict(
+                    zip(
+                        self.fitted_parameter_names,
+                        map(float, np.sqrt(np.diag(covariance))),
+                    )
+                ),
+                "covariance": covariance.tolist(),
+                "correlation": convert_covariance_to_correlation(covariance).tolist(),
+            }
+
+            if derived_quantity_jacobian is not None:
+                derived_quantity_covariance: Float[
+                    np.ndarray, "derived_quantity derived_quantity"
+                ] = derived_quantity_jacobian @ covariance @ derived_quantity_jacobian.T
+                covariance_variant["derived_quantity_standard_errors"] = dict(
+                    zip(
+                        self.derived_quantity_names,
+                        map(float, np.sqrt(np.diag(derived_quantity_covariance))),
+                    )
+                )
+
+            covariance_variants[variant_name] = covariance_variant
+
         summary: dict = {
-            "success": bool(optimization_result.success),
-            "status": int(optimization_result.status),
-            "message": str(optimization_result.message),
             "objective": data_chi_squared + prior_chi_squared,
             "data_chi_squared": data_chi_squared,
             "prior_chi_squared": prior_chi_squared,
-            "reduced_data_chi_squared": data_chi_squared
-            / max(1, self.number_of_data_points - self.number_of_parameters),
+            "number_of_data_points": self.number_of_data_points,
+            "number_of_fitted_parameters": self.number_of_fitted_parameters,
+            "reduced_data_chi_squared": reduced_data_chi_squared,
+            "best_parameters": dict(zip(self.names, map(float, best_fit_parameters))),
+            "fixed_parameter_names": list(self.fixed_parameter_names),
+            "fitted_parameter_names": self.fitted_parameter_names,
+            "parameters_at_bounds": parameters_at_bounds,
+            "covariance_variants": covariance_variants,
+            "data_curvature": data_curvature.tolist(),
+            "normal_prior_curvature": normal_prior_curvature.tolist(),
+            "uniform_prior_precisions": uniform_prior_precisions.tolist(),
+            "best_fit_model_fluxes": np.array(
+                self.fitted_flux_function(fitted_best_fit_parameters)
+            ).tolist(),
+        }
+
+        if derived_quantity_jacobian is not None:
+            derived_quantities: Float[np.ndarray, " derived_quantity"] = np.array(
+                self.derived_quantity_function(jnp.array(best_fit_parameters))
+            )
+            summary["derived_quantities"] = dict(
+                zip(self.derived_quantity_names, map(float, derived_quantities))
+            )
+            summary["derived_quantity_jacobian"] = derived_quantity_jacobian.tolist()
+
+        return summary
+
+    def build_optimization_summary(self, optimization_result: OptimizeResult) -> dict:
+        best_fit_parameters: Float[np.ndarray, " parameter"] = (
+            self.convert_fitted_unit_cube_to_physical_parameters(optimization_result.x)
+        )
+
+        optimization_summary: dict = {
+            "success": bool(optimization_result.success),
+            "status": int(optimization_result.status),
+            "message": str(optimization_result.message),
             "nfev": int(optimization_result.nfev),
             "njev": (
                 int(optimization_result.njev)
                 if optimization_result.njev is not None
                 else None
             ),
-            "best_parameters": dict(zip(self.names, map(float, best_fit_parameters))),
-            "active_bounds": parameters_at_bounds,
-            "jacobian": jacobian_diagnostics,
+            **self.build_fit_summary(best_fit_parameters),
         }
 
-        return summary
+        return optimization_summary
 
 
 @dataclass
 class MaximumLikelihoodProblem:
-    """
-    L-BFGS-B on the full negative log-likelihood (the log sigma term rules out least
-    squares), with `jax.grad`.
-    """
-
     parameter_specifications: list[ParameterSpecification]
     vertical_structure_model: Callable[
         [Float[Array, " atmospheric_parameter"]], DynamicInputs
@@ -702,6 +612,7 @@ class MaximumLikelihoodProblem:
     resampling_kernel: Complex[Array, " wavelength"] | None = None
     cloud_static_inputs: JAXCloudStaticInputs | None = None
     flux_calibration_masks: list[Float[Array, " data_point"]] | None = None
+    include_error_inflation: bool = True
 
     names: list[str] = field(init=False)
     initial_values: Float[np.ndarray, " parameter"] = field(init=False)
@@ -738,6 +649,7 @@ class MaximumLikelihoodProblem:
             resampling_kernel=self.resampling_kernel,
             cloud_static_inputs=self.cloud_static_inputs,
             flux_calibration_masks=self.flux_calibration_masks,
+            include_error_inflation=self.include_error_inflation,
         )
 
         self.flux_function: Callable = jax.jit(
@@ -867,6 +779,8 @@ class MaximumLikelihoodProblem:
                 best_fit_parameters[self.number_of_atmospheric_parameters],
                 best_fit_parameters[self.number_of_atmospheric_parameters + 1],
             )
+            if self.include_error_inflation
+            else self.data_errors
         )
 
         chi_squared: float = float(
@@ -876,7 +790,10 @@ class MaximumLikelihoodProblem:
         flux_calibration_factors: dict[str, float] = {}
         if self.flux_calibration_masks is not None:
             flux_calibration_start_index: int = (
-                self.number_of_atmospheric_parameters + 2
+                self.number_of_atmospheric_parameters
+                + calculate_number_of_error_inflation_parameters(
+                    self.include_error_inflation
+                )
             )
 
             for calibration_index, calibration_name in enumerate(

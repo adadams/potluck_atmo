@@ -215,6 +215,9 @@ def build_contribution_species_configs(
     contribution_species_configs: list[ContributionSpeciesConfig] = []
 
     for species in contribution_species:
+        if species.is_cloud and species.species_name not in cloud_spans_by_species:
+            continue
+
         label_position: tuple[float, float] | None = species.label_position
 
         if label_position is None:

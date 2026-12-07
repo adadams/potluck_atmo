@@ -8,15 +8,6 @@ from jax import numpy as jnp
 from jaxtyping import Complex, Float
 from scipy.optimize import minimize
 
-from potluck.radiative_transfer.calculate_RT_jax import (
-    EMISSION_SOLVERS,
-    JAXCloudStaticInputs,
-    JAXDynamicInputs,
-    JAXDynamicInputsWithClouds,
-    JAXStaticInputs,
-    calculate_observed_fluxes_with_full_and_patchy_material_clouds_via_two_stream,
-    calculate_observed_fluxes_without_clouds_via_two_stream,
-)
 from potluck.material.gases.molecular_metrics_jax import (
     generate_C_to_O_ratio_and_metallicity_function,
 )
@@ -29,6 +20,15 @@ from potluck.model_statistics.error_inflation_jax import (
 )
 from potluck.model_statistics.flux_calibration_jax import (
     adjust_model_for_flux_calibration,
+)
+from potluck.radiative_transfer.calculate_RT_jax import (
+    EMISSION_SOLVERS,
+    JAXCloudStaticInputs,
+    JAXDynamicInputs,
+    JAXDynamicInputsWithClouds,
+    JAXStaticInputs,
+    calculate_observed_fluxes_with_full_and_patchy_material_clouds_via_two_stream,
+    calculate_observed_fluxes_without_clouds_via_two_stream,
 )
 from potluck.retrieval.parameters import (
     ParameterSpecification,
@@ -63,6 +63,15 @@ class LikelihoodFunctions:
     ]
 
 
+# TODO: docstring (no description yet).
+def calculate_number_of_error_inflation_parameters(
+    include_error_inflation: bool,
+) -> int:
+    number_of_error_inflation_parameters: int = 2 if include_error_inflation else 0
+
+    return number_of_error_inflation_parameters
+
+
 def compile_likelihood_functions(
     parameter_specifications: Sequence[ParameterSpecification],
     vertical_structure_model: Callable[
@@ -80,17 +89,16 @@ def compile_likelihood_functions(
     cloud_static_inputs: JAXCloudStaticInputs | None = None,
     flux_calibration_masks: Sequence[Float[Array, " data_point"]] | None = None,
     calculate_C_to_O_ratio_and_metallicity: Callable | None = None,
+    include_error_inflation: bool = True,
 ) -> LikelihoodFunctions:
-    """
-    Builds the binned and calibrated flux, the log-likelihood with blobs (log L, Teff,
-    C/O, [M/H]), the log-likelihood alone, and the negative log-likelihood including the
-    normal priors.
-    """
     data_fluxes_as_array: Float[Array, " data_point"] = jnp.array(data_fluxes)
     data_errors_as_array: Float[Array, " data_point"] = jnp.array(data_errors)
 
     error_inflation_index: int = number_of_atmospheric_parameters
-    flux_calibration_start_index: int = number_of_atmospheric_parameters + 2
+    flux_calibration_start_index: int = (
+        number_of_atmospheric_parameters
+        + calculate_number_of_error_inflation_parameters(include_error_inflation)
+    )
 
     prior_indices: list[int] = find_normal_prior_indices(parameter_specifications)
     prior_means: list[float] = [
@@ -239,6 +247,8 @@ def compile_likelihood_functions(
                 physical_parameters[error_inflation_index],
                 physical_parameters[error_inflation_index + 1],
             )
+            if include_error_inflation
+            else data_errors_as_array
         )
 
         log_likelihood: Float[Array, ""] = calculate_log_likelihood(
@@ -298,7 +308,6 @@ def minimize_negative_log_likelihood(
     gtol: float = 1e-6,
     verbose: int = 1,
 ):
-    """L-BFGS-B over the unit cube."""
     optimization_result = minimize(
         objective_and_gradient,
         start_unit_cube_values,
@@ -333,6 +342,7 @@ class JAXLikelihood:
     resampling_kernel: Complex[Array, " wavelength"] | None = None
     cloud_static_inputs: JAXCloudStaticInputs | None = None
     flux_calibration_masks: list[Float[Array, " data_point"]] | None = None
+    include_error_inflation: bool = True
     gas_parameter_names: list[str] | None = None
     gas_species_order: list[str] | None = None
 
@@ -387,6 +397,7 @@ class JAXLikelihood:
             cloud_static_inputs=self.cloud_static_inputs,
             flux_calibration_masks=self.flux_calibration_masks,
             calculate_C_to_O_ratio_and_metallicity=self.compute_derived,
+            include_error_inflation=self.include_error_inflation,
         )
 
         self.flux_function: Callable = jax.jit(
@@ -552,6 +563,8 @@ class JAXLikelihood:
                 best_fit_parameters[self.number_of_atmospheric_parameters],
                 best_fit_parameters[self.number_of_atmospheric_parameters + 1],
             )
+            if self.include_error_inflation
+            else self.data_errors
         )
 
         chi_squared: float = float(
@@ -567,7 +580,10 @@ class JAXLikelihood:
         flux_calibration_factors: dict[str, float] = {}
         if self.flux_calibration_masks is not None:
             flux_calibration_start_index: int = (
-                self.number_of_atmospheric_parameters + 2
+                self.number_of_atmospheric_parameters
+                + calculate_number_of_error_inflation_parameters(
+                    self.include_error_inflation
+                )
             )
 
             for calibration_index, calibration_name in enumerate(

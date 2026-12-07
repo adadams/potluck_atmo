@@ -19,12 +19,6 @@ def create_monotonic_temperature_nodes_from_samples(
     photospheric_index: int,
     number_of_pressure_nodes: int = DEFAULT_NUMBER_OF_TEMPERATURE_NODES,
 ) -> Float[Array, " node"]:
-    """
-    Builds 9 nodes from the photospheric (3 bar) temperature plus scaled values in [0,
-    1]. Each scaled value is the fraction of the remaining range (down to the lower
-    bound, going shallower; up to the upper bound, going deeper) taken by the step to
-    the next node.
-    """
     temperature_nodes: Float[Array, " node"] = jnp.zeros(number_of_pressure_nodes)
     temperature_nodes: Float[Array, " node"] = temperature_nodes.at[
         photospheric_index
@@ -195,10 +189,6 @@ def create_temperature_nodes_from_samples(
     temperature_model_kind: str = "monotonic",
     maximum_node_step: TemperatureValue = 600.0,
 ) -> Float[Array, " node"]:
-    """
-    Chooses between the two by `temperature_model_kind` (`"monotonic"` or
-    `"free"`).
-    """
     temperature_nodes: Float[Array, " node"] = (
         create_free_temperature_nodes_from_samples(
             photospheric_temperature,
@@ -249,10 +239,10 @@ def calculate_monotonic_interpolation_slopes(
     )
 
     nonzero_secant_slopes_to_left: Float[Array, " node-2"] = jnp.where(
-        secant_slopes_to_left == 0.0, 1e-30, secant_slopes_to_left
+        secants_change_sign, 1.0, secant_slopes_to_left
     )
     nonzero_secant_slopes_to_right: Float[Array, " node-2"] = jnp.where(
-        secant_slopes_to_right == 0.0, 1e-30, secant_slopes_to_right
+        secants_change_sign, 1.0, secant_slopes_to_right
     )
 
     weighted_harmonic_mean_slopes: Float[Array, " node-2"] = (
@@ -384,7 +374,7 @@ def monotonic_interpolation(
 ) -> Float[Array, " query"]:
     """
     PCHIP (Fritsch-Carlson) interpolation that reproduces
-    `scipy.interpolate.PchipInterpolator`, including scipy's endpoint slopes.
+    scipy.interpolate.PchipInterpolator.
     """
     slopes: Float[Array, " node"] = calculate_monotonic_interpolation_slopes(
         x_nodes, y_nodes
@@ -418,11 +408,6 @@ def create_gaussian_kernel(sigma: float) -> Float[Array, " kernel_point"]:
 def gaussian_smoothing(
     data: Float[Array, " point"], sigma: float
 ) -> Float[Array, " point"]:
-    """
-    1D Gaussian smoothing with nearest-neighbor padding, reproducing
-    `scipy.ndimage.gaussian_filter1d(mode="nearest")`. The kernel radius is max(int(4
-    sigma), 1) (`create_gaussian_kernel`).
-    """
     if sigma <= 0:
         return data
 
@@ -456,10 +441,6 @@ def calculate_smoothing_sigma(
     number_of_pressure_levels: int,
     smoothing_parameter: PositiveValue = 0.3,
 ) -> float:
-    """
-    The rounded smoothing width in levels. It is computed outside JIT because it fixes
-    the kernel size.
-    """
     smoothing_sigma: float = float(
         round(
             smoothing_parameter
@@ -482,7 +463,6 @@ def general_piette_function(
     temperature_nodes: Float[Array, " node"],
     smoothing_sigma: float,
 ) -> Float[Array, " level"]:
-    """PCHIP through the nodes, then Gaussian smoothing."""
     interpolated_temperatures: Float[Array, " level"] = monotonic_interpolation(
         log_pressure_nodes, temperature_nodes, profile_log_pressures
     )

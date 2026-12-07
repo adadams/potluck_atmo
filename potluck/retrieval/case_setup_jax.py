@@ -15,18 +15,6 @@ from nautilus import Prior
 from scipy.stats import truncnorm
 
 from potluck.basic_types import DatasetWithDimensions
-from potluck.radiative_transfer.calculate_RT_jax import (
-    JAXCloudStaticInputs,
-    JAXDynamicInputs,
-    JAXStaticInputs,
-    evaluate_observed_fluxes_without_clouds,
-)
-from potluck.retrieval.compile_jax_inputs_from_forward_model import (
-    extract_cloud_static_inputs_from_datatree,
-    extract_dynamic_inputs_from_datatree,
-    extract_static_inputs_from_catalog,
-    replace_catalog_filler_with_H2_collision_induced_absorption_tables,
-)
 from potluck.material.gases.molecular_metrics import (
     MOLECULAR_WEIGHTS,
     calculate_filler_molecular_weight_in_amu,
@@ -42,6 +30,12 @@ from potluck.model_builders.build_model_with_uniform_chemistry_jax import (
 from potluck.model_builders.build_model_with_uniform_chemistry_with_material_slab_clouds_jax import (
     generate_vertical_structure_model_with_clouds,
 )
+from potluck.radiative_transfer.calculate_RT_jax import (
+    JAXCloudStaticInputs,
+    JAXDynamicInputs,
+    JAXStaticInputs,
+    evaluate_observed_fluxes_without_clouds,
+)
 from potluck.retrieval.case_reference_model import (
     ModelInputs,
     build_model_from_inputs,
@@ -49,6 +43,12 @@ from potluck.retrieval.case_reference_model import (
     load_model_inputs,
 )
 from potluck.retrieval.case_specification import CaseSpecification, CloudSpecification
+from potluck.retrieval.compile_jax_inputs_from_forward_model import (
+    extract_cloud_static_inputs_from_datatree,
+    extract_dynamic_inputs_from_datatree,
+    extract_static_inputs_from_catalog,
+    replace_catalog_filler_with_H2_collision_induced_absorption_tables,
+)
 from potluck.retrieval.likelihood_jax import JAXLikelihood
 from potluck.retrieval.nautilus_retrieval_jax import (
     make_nautilus_likelihood,
@@ -73,9 +73,15 @@ CLOUD_PARAMETER_DEFAULTS: Final[dict[str, tuple[float, float, float]]] = {
     "top_log10_pressure": (5.34, 2.0, 7.5),
     "thickness_relative_to_remaining_pressures": (0.15, 0.0, 1.0),
     "log10_mean_particle_radius": (-5.84, -7.0, -2.0),
+    # despite its name, this is ln(sigma_g).
     "log10_particle_distribution_standard_deviation": (0.23, 0.1, 1.0),
 }
 AREAL_FILLING_FRACTION_DEFAULTS: Final[tuple[float, float, float]] = (0.29, 0.0, 1.0)
+
+ERROR_INFLATION_PARAMETER_NAMES: Final[tuple[str, str]] = (
+    "flux_scaled_error_inflation_factor",
+    "log10_constant_error_inflation_term",
+)
 
 CLOUD_INDEX_KEYS_BY_PARAMETER_SUFFIX: Final[dict[str, str]] = {
     "uniform_log_mixing_ratio": "uniform_log_mixing_ratio",
@@ -308,24 +314,29 @@ def build_parameter_specifications(
         build_atmospheric_parameter_specifications(case_specification)
     )
 
-    error_inflation_specifications: list[ParameterSpecification] = [
-        ParameterSpecification(
-            "flux_scaled_error_inflation_factor",
-            find_initial_value(
-                case_specification, "flux_scaled_error_inflation_factor", 0.0
+    flux_scaled_parameter_name, constant_term_parameter_name = (
+        ERROR_INFLATION_PARAMETER_NAMES
+    )
+    error_inflation_specifications: list[ParameterSpecification] = (
+        [
+            ParameterSpecification(
+                flux_scaled_parameter_name,
+                find_initial_value(case_specification, flux_scaled_parameter_name, 0.0),
+                0.0,
+                1.0,
             ),
-            0.0,
-            1.0,
-        ),
-        ParameterSpecification(
-            "log10_constant_error_inflation_term",
-            find_initial_value(
-                case_specification, "log10_constant_error_inflation_term", -22.0
+            ParameterSpecification(
+                constant_term_parameter_name,
+                find_initial_value(
+                    case_specification, constant_term_parameter_name, -22.0
+                ),
+                -26.0,
+                -18.0,
             ),
-            -26.0,
-            -18.0,
-        ),
-    ]
+        ]
+        if case_specification.data.include_error_inflation
+        else []
+    )
 
     flux_calibration_specifications: list[ParameterSpecification] = []
     for spectral_group in case_specification.data.flux_calibration_spectral_groups:
@@ -729,6 +740,7 @@ def build_jax_likelihood_from_case(
         resampling_kernel=resampling_kernel,
         cloud_static_inputs=cloud_static_inputs,
         flux_calibration_masks=flux_calibration_masks,
+        include_error_inflation=case_specification.data.include_error_inflation,
         gas_parameter_names=[
             f"uniform_{gas_species}_log_abundance"
             for gas_species in case_specification.atmosphere.gas_species

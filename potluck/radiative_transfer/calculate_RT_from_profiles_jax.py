@@ -1,4 +1,4 @@
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -525,22 +525,22 @@ def convert_level_intensities_to_layer_intensities(
     return intensities_by_layer, delta_thermal_intensity_by_layer
 
 
-@jax.jit
+@partial(jax.jit, static_argnames=["emission_solver"])
 def calculate_emitted_fluxes_from_level_intensities(
     intensities_by_level: Float[Array, "wavelength level"],
     pressures_by_level: Float[Array, " level"],
     two_stream_parameters: TwoStreamParameters,
     stream_cosine_angles: Float[Array, " cosine_angle"],
     stream_weights: Float[Array, " cosine_angle"],
+    emission_solver: Callable = RT_Toon1989,
 ) -> Float[Array, " wavelength"]:
-    """The Toon (1989) emitted flux for given level intensities."""
     intensities_by_layer, delta_thermal_intensity_by_layer = (
         convert_level_intensities_to_layer_intensities(
             intensities_by_level, pressures_by_level
         )
     )
 
-    emitted_fluxes: Float[Array, " wavelength"] = RT_Toon1989(
+    emitted_fluxes: Float[Array, " wavelength"] = emission_solver(
         intensities_by_layer,
         delta_thermal_intensity_by_layer,
         two_stream_parameters.scattering_asymmetry_parameters,
@@ -559,6 +559,7 @@ def calculate_level_contributions_to_emitted_fluxes(
     two_stream_parameters: TwoStreamParameters,
     stream_cosine_angles: Float[Array, " cosine_angle"],
     stream_weights: Float[Array, " cosine_angle"],
+    emission_solver: Callable = RT_Toon1989,
 ) -> Float[Array, "level wavelength"]:
     number_of_levels: int = intensities_by_level.shape[1]
 
@@ -575,6 +576,7 @@ def calculate_level_contributions_to_emitted_fluxes(
                 two_stream_parameters,
                 stream_cosine_angles,
                 stream_weights,
+                emission_solver,
             )
         )
 

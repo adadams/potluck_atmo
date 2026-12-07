@@ -13,6 +13,9 @@ class DataSpecification(msgspec.Struct, kw_only=True):
     flux_calibration_spectral_groups: list[str] = msgspec.field(default_factory=list)
     resolving_power: float
     H2_collision_induced_absorption_filename: str | None = None
+    # Without error inflation the likelihood uses the data's own uncertainties, and the
+    # two inflation parameters are not sampled.
+    include_error_inflation: bool = True
 
 
 class AtmosphereSpecification(msgspec.Struct, kw_only=True):
