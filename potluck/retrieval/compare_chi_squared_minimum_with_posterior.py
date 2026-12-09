@@ -78,6 +78,9 @@ if __name__ == "__main__":
         f"Posterior: {len(log_weights)} samples, effective {effective_sample_size:.0f}"
     )
     for fixed_parameter_name in chi_squared_minimum["fixed_parameter_names"]:
+        if fixed_parameter_name not in posterior_results:
+            continue
+
         posterior_median: float = float(
             calculate_weighted_quantiles(
                 posterior_results[fixed_parameter_name].to_numpy(),

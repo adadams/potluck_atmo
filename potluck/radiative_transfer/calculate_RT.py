@@ -17,14 +17,6 @@ from potluck.basic_types import (
     NormalizedValue,
     TemperatureValue,
 )
-from potluck.opacities.compile_crosssection_data import curate_gas_crosssection_catalog
-from potluck.temperature.compile_thermal_structure import (
-    compile_thermal_structure_for_forward_model,
-)
-from potluck.vertical.compile_vertical_structure import (
-    ForwardModelXarrayInputs,
-    compile_vertical_structure_for_forward_model,
-)
 from potluck.constants_and_conversions import MICRONS_TO_CM
 from potluck.input_structs import UserForwardModelInputs
 from potluck.material.absorbing.from_crosssections import (
@@ -43,6 +35,7 @@ from potluck.material.two_stream import (
     compile_composite_two_stream_parameters_with_gas_power_law_and_grey_clouds_with_wavelength_dependent_scattering,
 )
 from potluck.material.types import TwoStreamParameters
+from potluck.opacities.compile_crosssection_data import curate_gas_crosssection_catalog
 from potluck.radiative_transfer.RT_exact_emission import exact_emission_flux
 from potluck.radiative_transfer.RT_in_transmission import (
     calculate_transmission_spectrum,
@@ -51,15 +44,23 @@ from potluck.radiative_transfer.RT_one_stream import (
     OneStreamRTInputs,
     calculate_spectral_intensity_at_surface,
 )
-from potluck.radiative_transfer.RT_Rooney2024_jax import RT_Rooney2024_SH2
+from potluck.radiative_transfer.RT_Rooney2024_jax import (
+    RT_Rooney2024_SH2,
+    RT_Rooney2024_SH4,
+)
 from potluck.radiative_transfer.RT_Toon1989_jax import RT_Toon1989, RTToon1989Inputs
 from potluck.spectrum.bin import resample_spectral_quantity_to_new_wavelengths
+from potluck.temperature.compile_thermal_structure import (
+    compile_thermal_structure_for_forward_model,
+)
 from potluck.temperature.effective_temperature import calculate_effective_temperature
+from potluck.vertical.compile_vertical_structure import (
+    ForwardModelXarrayInputs,
+    compile_vertical_structure_for_forward_model,
+)
 from potluck.xarray_functional_wrappers import XarrayOutputs
 
 current_directory: Path = Path(__file__).parent
-
-# TODO: This module (calculate_RT.py) should probably be resorted into the model_builders directory.
 
 STREAM_COSINE_ANGLES: Final[Float[Array, " cosine_angle"]] = jnp.array(
     [
@@ -98,6 +99,7 @@ DEFAULT_EMISSION_SOLVER_NAME: str = "Toon1989"
 EMISSION_SOLVERS: dict[str, Callable] = {
     "Toon1989": RT_Toon1989,
     "Rooney2024_SH2": RT_Rooney2024_SH2,
+    "Rooney2024_SH4": RT_Rooney2024_SH4,
 }
 
 EXACT_SOLVER_SSA_THRESHOLD: float = 0.5

@@ -1,5 +1,5 @@
 import json
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final
@@ -112,6 +112,7 @@ class LeastSquaresProblem:
     data_fluxes: Float[np.ndarray, " data_point"]
     data_errors: Float[np.ndarray, " data_point"]
     fixed_parameter_names: Sequence[str] = ()
+    fixed_parameter_values_by_name: Mapping[str, float] = field(default_factory=dict)
     include_normal_priors: bool = True
     derived_quantity_function: (
         Callable[[Float[Array, " parameter"]], Float[Array, " derived_quantity"]] | None
@@ -121,6 +122,7 @@ class LeastSquaresProblem:
 
     names: list[str] = field(init=False)
     initial_values: Float[np.ndarray, " parameter"] = field(init=False)
+    fixed_physical_parameters: Float[np.ndarray, " parameter"] = field(init=False)
     lower_bounds: Float[np.ndarray, " parameter"] = field(init=False)
     upper_bounds: Float[np.ndarray, " parameter"] = field(init=False)
     fitted_parameter_indices: list[int] = field(init=False)
@@ -149,6 +151,26 @@ class LeastSquaresProblem:
                 f"Fixed parameters {unknown_fixed_parameter_names} are not among the "
                 "model parameters."
             )
+
+        unfixed_parameter_names_with_values: list[str] = [
+            parameter_name
+            for parameter_name in self.fixed_parameter_values_by_name
+            if parameter_name not in self.fixed_parameter_names
+        ]
+        if unfixed_parameter_names_with_values:
+            raise ValueError(
+                f"Values were given for {unfixed_parameter_names_with_values}, which "
+                "are not fixed parameters."
+            )
+
+        self.fixed_physical_parameters: Float[np.ndarray, " parameter"] = np.array(
+            [
+                self.fixed_parameter_values_by_name.get(parameter_name, initial_value)
+                for parameter_name, initial_value in zip(
+                    self.names, self.initial_values
+                )
+            ]
+        )
 
         self.fitted_parameter_indices: list[int] = [
             parameter_index
@@ -179,7 +201,7 @@ class LeastSquaresProblem:
         self.number_of_data_points: int = len(self.data_fluxes)
 
         fixed_physical_parameters: Float[Array, " parameter"] = jnp.array(
-            self.initial_values
+            self.fixed_physical_parameters
         )
         fitted_parameter_indices_as_array: Int[Array, " fitted_parameter"] = jnp.array(
             self.fitted_parameter_indices
@@ -252,7 +274,7 @@ class LeastSquaresProblem:
         self, fitted_unit_cube_values: Float[np.ndarray, " fitted_parameter"]
     ) -> Float[np.ndarray, " parameter"]:
         physical_parameters: Float[np.ndarray, " parameter"] = (
-            self.initial_values.copy()
+            self.fixed_physical_parameters.copy()
         )
         physical_parameters[self.fitted_parameter_indices] = from_unit_cube(
             fitted_unit_cube_values,

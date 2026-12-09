@@ -292,12 +292,11 @@ def calculate_h_minus_mixing_ratios(
         1 / 2
     )  # TODO: check comment. okay approximation for alkalis
 
-    # "quantum concentration" for electrons
     saha_temperature_component: DataArrayWithDimensions[" pressure"] = (
         (
-            (
-                2
-                * (2 * np.pi * ELECTRON_MASS_IN_G * thermal_energies_in_ergs)
+            2
+            * (
+                (2 * np.pi * ELECTRON_MASS_IN_G * thermal_energies_in_ergs)
                 / PLANCK_CONSTANT_IN_CGS**2
             )
             ** (3 / 2)

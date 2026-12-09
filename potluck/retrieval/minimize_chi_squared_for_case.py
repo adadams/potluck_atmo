@@ -103,6 +103,9 @@ if __name__ == "__main__":
     argument_parser.add_argument("--without-normal-priors", action="store_true")
     argument_parser.add_argument("--jacobian-batch-size", type=int, default=1)
     argument_parser.add_argument("--skip-optimization", action="store_true")
+    argument_parser.add_argument(
+        "--fixed-parameter-names", nargs="+", default=[], metavar="NAME"
+    )
 
     argument_parser.add_argument(
         "--minimum-available-memory-in-GB", type=float, default=35.0
@@ -139,29 +142,39 @@ if __name__ == "__main__":
 
         return derived_quantities
 
+    starting_parameters: Float[np.ndarray, " parameter"] = (
+        load_starting_parameters(arguments.starting_parameters_filepath, jax_likelihood)
+        if arguments.starting_parameters_filepath is not None
+        else jax_likelihood.initial_values
+    )
+
+    fixed_parameter_names: list[str] = [
+        parameter_name
+        for parameter_name in ERROR_INFLATION_PARAMETER_NAMES
+        if parameter_name in jax_likelihood.names
+    ] + arguments.fixed_parameter_names
+    fixed_parameter_values_by_name: dict[str, float] = {
+        parameter_name: float(starting_value)
+        for parameter_name, starting_value in zip(
+            jax_likelihood.names, starting_parameters
+        )
+        if parameter_name in arguments.fixed_parameter_names
+    }
+
     start_time: float = time.time()
     least_squares_problem: LeastSquaresProblem = LeastSquaresProblem(
         parameter_specifications=jax_likelihood.parameter_specifications,
         flux_function=jax_likelihood.flux_function,
         data_fluxes=jax_likelihood.data_fluxes,
         data_errors=jax_likelihood.data_errors,
-        fixed_parameter_names=[
-            parameter_name
-            for parameter_name in ERROR_INFLATION_PARAMETER_NAMES
-            if parameter_name in jax_likelihood.names
-        ],
+        fixed_parameter_names=fixed_parameter_names,
+        fixed_parameter_values_by_name=fixed_parameter_values_by_name,
         include_normal_priors=not arguments.without_normal_priors,
         derived_quantity_function=calculate_derived_quantities,
         derived_quantity_names=DERIVED_QUANTITY_NAMES,
         jacobian_batch_size=arguments.jacobian_batch_size,
     )
     print(f"  Init (JIT warmup): {time.time() - start_time:.2f}s")
-
-    starting_parameters: Float[np.ndarray, " parameter"] = (
-        load_starting_parameters(arguments.starting_parameters_filepath, jax_likelihood)
-        if arguments.starting_parameters_filepath is not None
-        else jax_likelihood.initial_values
-    )
 
     best_parameters_filepath: Path = (
         case_directory / f"{save_name}_chi_squared_minimum_best_parameters.json"

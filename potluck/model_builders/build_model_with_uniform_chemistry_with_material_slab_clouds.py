@@ -19,16 +19,10 @@ from potluck.basic_types import (
     PositiveValue,
     PressureDimension,
 )
-from potluck.radiative_transfer.calculate_RT import (
-    calculate_observed_fluxes_with_full_and_patchy_material_clouds_via_two_stream,
-    calculate_observed_fluxes_with_material_clouds_via_two_stream,
-)
-from potluck.opacities.compile_crosssection_data import (
-    curate_cloud_crosssection_catalog,
-    curate_gas_crosssection_catalog,
-)
 from potluck.constants_and_conversions import AMU_IN_GRAMS
-from potluck.vertical.density import calculate_mass_from_radius_and_surface_gravity
+from potluck.material.absorbing.collision_induced_absorption import (
+    calculate_H2_collision_induced_absorption_crosssections_per_filling_gas_density,
+)
 from potluck.material.absorbing.Hminus_functions import (
     calculate_h_minus_mixing_ratios,
     calculate_h_minus_opacity_factors,
@@ -49,6 +43,14 @@ from potluck.material.mixing_ratios import (
     UniformLogMixingRatios,
     generate_uniform_mixing_ratios,
 )
+from potluck.opacities.compile_crosssection_data import (
+    curate_cloud_crosssection_catalog,
+    curate_gas_crosssection_catalog,
+)
+from potluck.radiative_transfer.calculate_RT import (
+    calculate_observed_fluxes_with_full_and_patchy_material_clouds_via_two_stream,
+    calculate_observed_fluxes_with_material_clouds_via_two_stream,
+)
 from potluck.spectrum.bin import resample_spectral_quantity_to_new_wavelengths
 from potluck.temperature.protocols import (
     TemperatureModel,
@@ -61,6 +63,7 @@ from potluck.vertical.altitude import (
     convert_coordinate_by_level_to_by_layer,
     convert_datatree_by_pressure_levels_to_pressure_layers,
 )
+from potluck.vertical.density import calculate_mass_from_radius_and_surface_gravity
 from potluck.xarray_functional_wrappers import (
     Dimensionalize,
     XarrayStructure,
@@ -575,7 +578,7 @@ def compile_vertical_structure_with_clouds(
         total_number_densities_by_layer * cloud_chemistry
     )
 
-    for cloud_species in cloud_number_densities_by_layer.data_vars.keys():
+    for cloud_species in cloud_number_densities_by_layer.data_vars:
         cloud_number_densities_by_layer[cloud_species].attrs = cloud_chemistry[
             cloud_species
         ].attrs
@@ -663,6 +666,7 @@ def build_forward_model_with_clouds(
     observable_inputs: DatasetWithDimensions[" wavelength"],
     filler_species: str | None = "h2he",
     h2_filler_fraction: float | None = 0.83,
+    H2_collision_induced_absorption_filepath: Path | None = None,
 ) -> xr.DataTree:
     observable_parameter_node: xr.DataTree = xr.DataTree(
         name="observable_parameters", dataset=observable_inputs
@@ -694,6 +698,19 @@ def build_forward_model_with_clouds(
         pressures_by_layer=pressures_by_layer,
         species_present_in_model=gas_species_present_in_model,
     )
+
+    if H2_collision_induced_absorption_filepath is not None:
+        gas_crosssection_catalog_interpolated_to_model[filler_species] = (
+            calculate_H2_collision_induced_absorption_crosssections_per_filling_gas_density(
+                H2_collision_induced_absorption_filepath,
+                temperatures_by_layer,
+                atmospheric_structure_by_layer["gas_number_densities"][filler_species],
+                gas_crosssection_catalog_interpolated_to_model.wavelength,
+                h2_filler_fraction,
+            ).transpose(
+                *gas_crosssection_catalog_interpolated_to_model[filler_species].dims
+            )
+        )
 
     if "hminus_number_densities" in atmospheric_structure_by_layer:
         h_minus_opacity_factors: DatasetWithDimensions[" pressure"] = (

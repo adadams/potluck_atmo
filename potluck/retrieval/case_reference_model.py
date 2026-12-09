@@ -160,6 +160,16 @@ def build_model_from_inputs(
         )
     )
 
+    collision_induced_absorption_filename: str | None = (
+        case_specification.data.H2_collision_induced_absorption_filename
+    )
+    H2_collision_induced_absorption_filepath: Path | None = (
+        Path(case_specification.data.gas_opacity_catalog_directory)
+        / collision_induced_absorption_filename
+        if collision_induced_absorption_filename is not None
+        else None
+    )
+
     reference_model_filepath: Path = Path(
         model_inputs.reference_data["reference_wavelength_filename"]
     )
@@ -191,6 +201,9 @@ def build_model_from_inputs(
                 gas_crosssection_catalog=gas_crosssection_catalog,
                 cloud_crosssection_catalog=cloud_crosssection_catalog,
                 observable_inputs=observable_inputs,
+                H2_collision_induced_absorption_filepath=(
+                    H2_collision_induced_absorption_filepath
+                ),
             )
         )
     else:
@@ -200,6 +213,9 @@ def build_model_from_inputs(
                 temperature_profile=temperature_profile,
                 crosssection_catalog=gas_crosssection_catalog,
                 observable_inputs=observable_inputs,
+                H2_collision_induced_absorption_filepath=(
+                    H2_collision_induced_absorption_filepath
+                ),
             )
         )
 

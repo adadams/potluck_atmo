@@ -3,7 +3,7 @@ from typing import Any, Literal
 
 import msgspec
 
-EmissionSolverName = Literal["Toon1989", "Rooney2024_SH2"]
+EmissionSolverName = Literal["Toon1989", "Rooney2024_SH2", "Rooney2024_SH4"]
 
 
 class DataSpecification(msgspec.Struct, kw_only=True):
@@ -31,9 +31,6 @@ class CloudSpecification(msgspec.Struct, kw_only=True):
     parameter_prefix: str = "cloud"
     areal_filling_fraction_parameter_name: str | None = None
     reference_areal_filling_fraction: float = 1.0
-    # (lower, upper) bounds that replace the defaults in
-    # case_setup_jax.CLOUD_PARAMETER_DEFAULTS, keyed by parameter suffix, e.g.
-    # {top_log10_pressure = [2.0, 4.5]}.
     parameter_bounds: dict[str, tuple[float, float]] = msgspec.field(
         default_factory=dict
     )

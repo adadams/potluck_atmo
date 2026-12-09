@@ -17,12 +17,10 @@ from potluck.basic_types import (
     PositiveValue,
     PressureDimension,
 )
-from potluck.radiative_transfer.calculate_RT import (
-    calculate_observed_fluxes_without_clouds_via_two_stream,
-)
-from potluck.opacities.compile_crosssection_data import curate_gas_crosssection_catalog
 from potluck.constants_and_conversions import AMU_IN_GRAMS
-from potluck.vertical.density import calculate_mass_from_radius_and_surface_gravity
+from potluck.material.absorbing.collision_induced_absorption import (
+    calculate_H2_collision_induced_absorption_crosssections_per_filling_gas_density,
+)
 from potluck.material.absorbing.Hminus_functions import (
     calculate_h_minus_mixing_ratios,
     calculate_h_minus_opacity_factors,
@@ -40,6 +38,10 @@ from potluck.material.mixing_ratios import (
     convert_two_level_mixing_ratios_by_species_from_levels_to_layers,
     generate_uniform_mixing_ratios,
 )
+from potluck.opacities.compile_crosssection_data import curate_gas_crosssection_catalog
+from potluck.radiative_transfer.calculate_RT import (
+    calculate_observed_fluxes_without_clouds_via_two_stream,
+)
 from potluck.spectrum.bin import resample_spectral_quantity_to_new_wavelengths
 from potluck.temperature.protocols import (
     TemperatureModel,
@@ -51,6 +53,7 @@ from potluck.vertical.altitude import (
     calculate_altitude_profile,
     convert_datatree_by_pressure_levels_to_pressure_layers,
 )
+from potluck.vertical.density import calculate_mass_from_radius_and_surface_gravity
 from potluck.xarray_functional_wrappers import (
     Dimensionalize,
     XarrayStructure,
@@ -525,6 +528,9 @@ def build_forward_model(
     crosssection_catalog_ready_to_use: bool = False,  # TODO: check comment. i.e. it has been pre-interpolated, for example if the temperature profile is fixed
     filler_species: str | None = "h2he",
     h2_filler_fraction: float | None = 0.83,
+    # When given, the filler's catalog cross-sections are replaced by H2-H2 and H2-He
+    # collision-induced absorption from this file.
+    H2_collision_induced_absorption_filepath: Path | None = None,
 ) -> xr.DataTree:
     observable_parameter_node: xr.DataTree = xr.DataTree(
         name="observable_parameters", dataset=observable_inputs
@@ -562,6 +568,19 @@ def build_forward_model(
             temperatures_by_layer=temperatures_by_layer,
             pressures_by_layer=pressures_by_layer,
             species_present_in_model=species_present_in_model,
+        )
+
+    if H2_collision_induced_absorption_filepath is not None:
+        crosssection_catalog_interpolated_to_model[filler_species] = (
+            calculate_H2_collision_induced_absorption_crosssections_per_filling_gas_density(
+                H2_collision_induced_absorption_filepath,
+                temperatures_by_layer,
+                atmospheric_structure_by_layer["gas_number_densities"][filler_species],
+                crosssection_catalog_interpolated_to_model.wavelength,
+                h2_filler_fraction,
+            ).transpose(
+                *crosssection_catalog_interpolated_to_model[filler_species].dims
+            )
         )
 
     if "hminus_number_densities" in atmospheric_structure_by_layer:

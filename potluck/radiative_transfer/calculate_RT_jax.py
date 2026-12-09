@@ -35,6 +35,9 @@ from potluck.opacities.compile_crosssection_data_jax import (
 from potluck.radiative_transfer.RT_Rooney2024_jax import (
     RT_Rooney2024_SH2 as decorated_RT_Rooney2024_SH2,
 )
+from potluck.radiative_transfer.RT_Rooney2024_jax import (
+    RT_Rooney2024_SH4 as decorated_RT_Rooney2024_SH4,
+)
 from potluck.radiative_transfer.RT_Toon1989_jax import (
     RT_Toon1989 as decorated_RT_Toon1989,
 )
@@ -48,12 +51,14 @@ RT_Toon1989: Callable[..., Float[Array, " wavelength"]] = (
 RT_Rooney2024_SH2: Callable[..., Float[Array, " wavelength"]] = (
     decorated_RT_Rooney2024_SH2.__wrapped__.__wrapped__
 )
+RT_Rooney2024_SH4: Callable[..., Float[Array, " wavelength"]] = (
+    decorated_RT_Rooney2024_SH4.__wrapped__.__wrapped__
+)
 
-# The emission solvers a case can choose (`[radiative_transfer] emission_solver`), all
-# with the RT_Toon1989 signature.
 EMISSION_SOLVERS: Final[dict[str, Callable[..., Float[Array, " wavelength"]]]] = {
     "Toon1989": RT_Toon1989,
     "Rooney2024_SH2": RT_Rooney2024_SH2,
+    "Rooney2024_SH4": RT_Rooney2024_SH4,
 }
 
 
