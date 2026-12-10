@@ -380,7 +380,46 @@ def build_parameter_specifications(
         + flux_calibration_specifications
     )
 
+    fixed_values: dict[str, float] = case_specification.priors.fixed_values
+    unknown_fixed_parameter_names: set[str] = set(fixed_values) - {
+        parameter_specification.name
+        for parameter_specification in all_parameter_specifications
+    }
+    if unknown_fixed_parameter_names:
+        raise ValueError(
+            f"The fixed_values name {sorted(unknown_fixed_parameter_names)}, which are "
+            "not parameters of this case."
+        )
+
+    atmospheric_parameter_specifications: list[ParameterSpecification] = [
+        fix_parameter_specification(parameter_specification, fixed_values)
+        for parameter_specification in atmospheric_parameter_specifications
+    ]
+    all_parameter_specifications: list[ParameterSpecification] = [
+        fix_parameter_specification(parameter_specification, fixed_values)
+        for parameter_specification in all_parameter_specifications
+    ]
+
     return atmospheric_parameter_specifications, all_parameter_specifications
+
+
+def fix_parameter_specification(
+    parameter_specification: ParameterSpecification,
+    fixed_values: Mapping[str, float],
+) -> ParameterSpecification:
+    if parameter_specification.name not in fixed_values:
+        return parameter_specification
+
+    fixed_value: float = fixed_values[parameter_specification.name]
+    fixed_parameter_specification: ParameterSpecification = replace(
+        parameter_specification,
+        initial_value=fixed_value,
+        lower_bound=fixed_value,
+        upper_bound=fixed_value,
+        prior_kind="fixed",
+    )
+
+    return fixed_parameter_specification
 
 
 # TODO: docstring (no description yet).
@@ -390,7 +429,12 @@ def build_prior_from_parameter_specifications(
     prior: Prior = Prior()
 
     for parameter_specification in parameter_specifications:
-        if parameter_specification.prior_kind == "normal":
+        if parameter_specification.prior_kind == "fixed":
+            prior.add_parameter(
+                parameter_specification.name,
+                dist=float(parameter_specification.initial_value),
+            )
+        elif parameter_specification.prior_kind == "normal":
             prior.add_parameter(
                 parameter_specification.name,
                 dist=truncnorm(

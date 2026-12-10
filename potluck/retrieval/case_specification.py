@@ -48,6 +48,7 @@ class PriorSpecification(msgspec.Struct, kw_only=True):
     flux_calibration_upper_bounds_in_standard_deviations: dict[str, float] = (
         msgspec.field(default_factory=dict)
     )
+    fixed_values: dict[str, float] = msgspec.field(default_factory=dict)
 
 
 class RadiativeTransferSpecification(msgspec.Struct, kw_only=True):
