@@ -1,9 +1,10 @@
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 import msgspec
 
-EmissionSolverName = Literal["Toon1989", "Rooney2024_SH2", "Rooney2024_SH4"]
+from potluck.model_statistics.flux_calibration_jax import FluxCalibrationForm
+from potluck.radiative_transfer.calculate_RT_jax import EmissionSolverName
 
 
 class DataSpecification(msgspec.Struct, kw_only=True):
@@ -11,10 +12,11 @@ class DataSpecification(msgspec.Struct, kw_only=True):
     gas_opacity_catalog_filename: str
     gas_opacity_catalog_directory: str | None = None
     flux_calibration_spectral_groups: list[str] = msgspec.field(default_factory=list)
+    flux_calibration_forms: dict[str, FluxCalibrationForm] = msgspec.field(
+        default_factory=dict
+    )
     resolving_power: float
     H2_collision_induced_absorption_filename: str | None = None
-    # Without error inflation the likelihood uses the data's own uncertainties, and the
-    # two inflation parameters are not sampled.
     include_error_inflation: bool = True
 
 
@@ -50,6 +52,9 @@ class PriorSpecification(msgspec.Struct, kw_only=True):
     flux_calibration_upper_bounds_in_standard_deviations: dict[str, float] = (
         msgspec.field(default_factory=dict)
     )
+    flux_calibration_slope_standard_deviations: dict[str, float] = msgspec.field(
+        default_factory=dict
+    )
     fixed_values: dict[str, float] = msgspec.field(default_factory=dict)
 
 
@@ -58,6 +63,7 @@ class RadiativeTransferSpecification(msgspec.Struct, kw_only=True):
 
 
 class SamplerSpecification(msgspec.Struct, kw_only=True):
+    # follows the keyword names for nautilus
     n_live: int = 1000
     n_networks: int = 20
     discard_exploration: bool = False

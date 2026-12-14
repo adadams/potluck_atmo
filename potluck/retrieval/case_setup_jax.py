@@ -32,6 +32,11 @@ from potluck.model_builders.build_model_with_uniform_chemistry_with_material_sla
     CloudReferenceExtinctionInputs,
     generate_vertical_structure_model_with_clouds,
 )
+from potluck.model_statistics.flux_calibration_jax import (
+    FLUX_CALIBRATION_FUNCTIONS_BY_FORM,
+    BandFluxCalibrationInputs,
+    FluxCalibrationForm,
+)
 from potluck.radiative_transfer.calculate_RT_jax import (
     JAXCloudStaticInputs,
     JAXDynamicInputs,
@@ -102,6 +107,17 @@ ERROR_INFLATION_PARAMETER_NAMES: Final[tuple[str, str]] = (
     "flux_scaled_error_inflation_factor",
     "log10_constant_error_inflation_term",
 )
+
+# Each form's parameters, in the order its calibration function unpacks them.
+FLUX_CALIBRATION_PARAMETER_NAME_TEMPLATES_BY_FORM: Final[
+    dict[FluxCalibrationForm, tuple[str, ...]]
+] = {
+    "constant": ("flux_calibration_{spectral_group}_band",),
+    "linear_slope": (
+        "flux_calibration_{spectral_group}_band",
+        "flux_calibration_slope_{spectral_group}_band",
+    ),
+}
 
 CLOUD_INDEX_KEYS_BY_PARAMETER_SUFFIX: Final[dict[str, str]] = {
     "uniform_log_mixing_ratio": "uniform_log_mixing_ratio",
@@ -332,6 +348,91 @@ def build_atmospheric_parameter_specifications(
 
 
 # TODO: docstring (no description yet).
+def find_flux_calibration_form(
+    case_specification: CaseSpecification, spectral_group: str
+) -> FluxCalibrationForm:
+    flux_calibration_form: FluxCalibrationForm = (
+        case_specification.data.flux_calibration_forms.get(spectral_group, "constant")
+    )
+
+    if (
+        flux_calibration_form == "linear_slope"
+        and spectral_group
+        not in case_specification.priors.flux_calibration_slope_standard_deviations
+    ):
+        raise ValueError(
+            f"Spectral group {spectral_group!r} has a linear-slope flux calibration, "
+            "so the priors need its flux_calibration_slope_standard_deviations."
+        )
+
+    return flux_calibration_form
+
+
+# TODO: docstring (no description yet).
+def build_band_flux_calibration_inputs(
+    case_specification: CaseSpecification,
+    data_wavelengths_in_cm: Float[np.ndarray, " data_point"],
+    data_spectral_groups: np.ndarray,
+) -> list[BandFluxCalibrationInputs]:
+    unknown_spectral_groups: set[str] = set(
+        case_specification.data.flux_calibration_forms
+    ) - set(case_specification.data.flux_calibration_spectral_groups)
+    if unknown_spectral_groups:
+        raise ValueError(
+            f"The flux_calibration_forms name {sorted(unknown_spectral_groups)}, "
+            "which are not in flux_calibration_spectral_groups."
+        )
+
+    band_flux_calibration_inputs: list[BandFluxCalibrationInputs] = []
+    parameter_start_index: int = 0
+    for spectral_group in case_specification.data.flux_calibration_spectral_groups:
+        flux_calibration_form: FluxCalibrationForm = find_flux_calibration_form(
+            case_specification, spectral_group
+        )
+        number_of_band_parameters: int = len(
+            FLUX_CALIBRATION_PARAMETER_NAME_TEMPLATES_BY_FORM[flux_calibration_form]
+        )
+
+        in_spectral_group: Bool[np.ndarray, " data_point"] = (
+            data_spectral_groups == spectral_group
+        )
+        band_wavelengths_in_cm: Float[np.ndarray, " band_data_point"] = (
+            data_wavelengths_in_cm[in_spectral_group]
+        )
+        band_center_in_cm: float = 0.5 * (
+            band_wavelengths_in_cm.min() + band_wavelengths_in_cm.max()
+        )
+        band_width_in_cm: float = (
+            band_wavelengths_in_cm.max() - band_wavelengths_in_cm.min()
+        )
+
+        # Zero outside the band, and from -0.5 at the band's bluest data point to
+        # +0.5 at its reddest, so a slope is a fractional change across the band.
+        band_wavelength_coordinates: Float[np.ndarray, " data_point"] = np.where(
+            in_spectral_group,
+            (data_wavelengths_in_cm - band_center_in_cm) / band_width_in_cm,
+            0.0,
+        )
+
+        band_flux_calibration_inputs.append(
+            BandFluxCalibrationInputs(
+                flux_calibration_mask=jnp.array(in_spectral_group.astype(np.float64)),
+                band_wavelength_coordinates=jnp.array(band_wavelength_coordinates),
+                flux_calibration_function=FLUX_CALIBRATION_FUNCTIONS_BY_FORM[
+                    flux_calibration_form
+                ],
+                flux_calibration_parameter_slice=slice(
+                    parameter_start_index,
+                    parameter_start_index + number_of_band_parameters,
+                ),
+            )
+        )
+        parameter_start_index += number_of_band_parameters
+
+    return band_flux_calibration_inputs
+
+
+# TODO: docstring (no description yet).
 def build_parameter_specifications(
     case_specification: CaseSpecification,
 ) -> tuple[list[ParameterSpecification], list[ParameterSpecification]]:
@@ -398,6 +499,33 @@ def build_parameter_specifications(
                 prior_standard_deviation=calibration_standard_deviation,
             )
         )
+
+        if find_flux_calibration_form(case_specification, spectral_group) == (
+            "linear_slope"
+        ):
+            slope_standard_deviation: float = (
+                case_specification.priors.flux_calibration_slope_standard_deviations[
+                    spectral_group
+                ]
+            )
+            _, slope_parameter_name_template = (
+                FLUX_CALIBRATION_PARAMETER_NAME_TEMPLATES_BY_FORM["linear_slope"]
+            )
+            slope_parameter_name: str = slope_parameter_name_template.format(
+                spectral_group=spectral_group
+            )
+
+            flux_calibration_specifications.append(
+                ParameterSpecification(
+                    slope_parameter_name,
+                    find_initial_value(case_specification, slope_parameter_name, 0.0),
+                    -3 * slope_standard_deviation,
+                    3 * slope_standard_deviation,
+                    prior_kind="normal",
+                    prior_mean=0.0,
+                    prior_standard_deviation=slope_standard_deviation,
+                )
+            )
 
     all_parameter_specifications: list[ParameterSpecification] = (
         atmospheric_parameter_specifications
@@ -739,15 +867,12 @@ def build_jax_likelihood_from_case(
     )
     print(f"  Data: {len(data_wavelengths_in_cm)} wavelengths")
 
-    flux_calibration_masks: list[Float[Array, " data_point"]] | None = (
-        [
-            jnp.array(
-                (np.array(data.spectral_group.values) == spectral_group).astype(
-                    np.float64
-                )
-            )
-            for spectral_group in case_specification.data.flux_calibration_spectral_groups
-        ]
+    band_flux_calibration_inputs: list[BandFluxCalibrationInputs] | None = (
+        build_band_flux_calibration_inputs(
+            case_specification,
+            data_wavelengths_in_cm,
+            np.array(data.spectral_group.values),
+        )
         if case_specification.data.flux_calibration_spectral_groups
         else None
     )
@@ -899,7 +1024,7 @@ def build_jax_likelihood_from_case(
         resampling_matrix=resampling_matrix,
         resampling_kernel=resampling_kernel,
         cloud_static_inputs=cloud_static_inputs,
-        flux_calibration_masks=flux_calibration_masks,
+        band_flux_calibration_inputs=band_flux_calibration_inputs,
         include_error_inflation=case_specification.data.include_error_inflation,
         gas_parameter_names=[
             f"uniform_{gas_species}_log_abundance"

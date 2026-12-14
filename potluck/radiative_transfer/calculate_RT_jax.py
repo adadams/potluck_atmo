@@ -1,7 +1,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
-from typing import Final
+from typing import Final, Literal
 
 import jax
 import numpy as np
@@ -55,7 +55,11 @@ RT_Rooney2024_SH4: Callable[..., Float[Array, " wavelength"]] = (
     decorated_RT_Rooney2024_SH4.__wrapped__.__wrapped__
 )
 
-EMISSION_SOLVERS: Final[dict[str, Callable[..., Float[Array, " wavelength"]]]] = {
+EmissionSolverName = Literal["Toon1989", "Rooney2024_SH2", "Rooney2024_SH4"]
+
+EMISSION_SOLVERS: Final[
+    dict[EmissionSolverName, Callable[..., Float[Array, " wavelength"]]]
+] = {
     "Toon1989": RT_Toon1989,
     "Rooney2024_SH2": RT_Rooney2024_SH2,
     "Rooney2024_SH4": RT_Rooney2024_SH4,
@@ -79,7 +83,7 @@ class JAXStaticInputs:
     H2_collision_induced_absorption_tables: (
         H2CollisionInducedAbsorptionTables | None
     ) = None
-    emission_solver_name: str = "Toon1989"
+    emission_solver_name: EmissionSolverName = "Toon1989"
 
 
 @dataclass

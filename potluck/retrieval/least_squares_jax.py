@@ -11,6 +11,7 @@ from jax import numpy as jnp
 from jaxtyping import Complex, Float, Int
 from scipy.optimize import OptimizeResult, least_squares
 
+from potluck.model_statistics.flux_calibration_jax import BandFluxCalibrationInputs
 from potluck.radiative_transfer.calculate_RT_jax import (
     JAXCloudStaticInputs,
     JAXStaticInputs,
@@ -633,7 +634,7 @@ class MaximumLikelihoodProblem:
     resampling_matrix: Float[Array, "data_point wavelength"] | None = None
     resampling_kernel: Complex[Array, " wavelength"] | None = None
     cloud_static_inputs: JAXCloudStaticInputs | None = None
-    flux_calibration_masks: list[Float[Array, " data_point"]] | None = None
+    band_flux_calibration_inputs: list[BandFluxCalibrationInputs] | None = None
     include_error_inflation: bool = True
 
     names: list[str] = field(init=False)
@@ -670,7 +671,7 @@ class MaximumLikelihoodProblem:
             resampling_matrix=self.resampling_matrix,
             resampling_kernel=self.resampling_kernel,
             cloud_static_inputs=self.cloud_static_inputs,
-            flux_calibration_masks=self.flux_calibration_masks,
+            band_flux_calibration_inputs=self.band_flux_calibration_inputs,
             include_error_inflation=self.include_error_inflation,
         )
 
@@ -810,7 +811,7 @@ class MaximumLikelihoodProblem:
         )
 
         flux_calibration_factors: dict[str, float] = {}
-        if self.flux_calibration_masks is not None:
+        if self.band_flux_calibration_inputs is not None:
             flux_calibration_start_index: int = (
                 self.number_of_atmospheric_parameters
                 + calculate_number_of_error_inflation_parameters(
@@ -818,17 +819,12 @@ class MaximumLikelihoodProblem:
                 )
             )
 
-            for calibration_index, calibration_name in enumerate(
-                self.names[
-                    flux_calibration_start_index : flux_calibration_start_index
-                    + len(self.flux_calibration_masks)
-                ]
-            ):
-                flux_calibration_factors[calibration_name] = float(
-                    best_fit_parameters[
-                        flux_calibration_start_index + calibration_index
-                    ]
+            flux_calibration_factors: dict[str, float] = dict(
+                zip(
+                    self.names[flux_calibration_start_index:],
+                    map(float, best_fit_parameters[flux_calibration_start_index:]),
                 )
+            )
 
         negative_log_likelihood: float = self.evaluate_negative_log_likelihood(
             best_fit_parameters

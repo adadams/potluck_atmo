@@ -19,6 +19,7 @@ from potluck.model_statistics.error_inflation_jax import (
     inflate_errors_by_flux_scaling_by_instrument,
 )
 from potluck.model_statistics.flux_calibration_jax import (
+    BandFluxCalibrationInputs,
     adjust_model_for_flux_calibration,
 )
 from potluck.radiative_transfer.calculate_RT_jax import (
@@ -87,7 +88,7 @@ def compile_likelihood_functions(
     resampling_matrix: Float[Array, "data_point wavelength"] | None = None,
     resampling_kernel: Complex[Array, " wavelength"] | None = None,
     cloud_static_inputs: JAXCloudStaticInputs | None = None,
-    flux_calibration_masks: Sequence[Float[Array, " data_point"]] | None = None,
+    band_flux_calibration_inputs: Sequence[BandFluxCalibrationInputs] | None = None,
     calculate_C_to_O_ratio_and_metallicity: Callable | None = None,
     include_error_inflation: bool = True,
 ) -> LikelihoodFunctions:
@@ -203,12 +204,12 @@ def compile_likelihood_functions(
             else high_resolution_flux
         )
 
-        if flux_calibration_masks is not None:
+        if band_flux_calibration_inputs is not None:
             model_fluxes: Float[Array, " data_point"] = (
                 adjust_model_for_flux_calibration(
                     model_fluxes,
                     physical_parameters[flux_calibration_start_index:],
-                    flux_calibration_masks,
+                    band_flux_calibration_inputs,
                 )
             )
 
@@ -341,7 +342,7 @@ class JAXLikelihood:
     resampling_matrix: Float[Array, "data_point wavelength"] | None = None
     resampling_kernel: Complex[Array, " wavelength"] | None = None
     cloud_static_inputs: JAXCloudStaticInputs | None = None
-    flux_calibration_masks: list[Float[Array, " data_point"]] | None = None
+    band_flux_calibration_inputs: list[BandFluxCalibrationInputs] | None = None
     include_error_inflation: bool = True
     gas_parameter_names: list[str] | None = None
     gas_species_order: list[str] | None = None
@@ -395,7 +396,7 @@ class JAXLikelihood:
             resampling_matrix=self.resampling_matrix,
             resampling_kernel=self.resampling_kernel,
             cloud_static_inputs=self.cloud_static_inputs,
-            flux_calibration_masks=self.flux_calibration_masks,
+            band_flux_calibration_inputs=self.band_flux_calibration_inputs,
             calculate_C_to_O_ratio_and_metallicity=self.compute_derived,
             include_error_inflation=self.include_error_inflation,
         )
@@ -578,7 +579,7 @@ class JAXLikelihood:
         ]
 
         flux_calibration_factors: dict[str, float] = {}
-        if self.flux_calibration_masks is not None:
+        if self.band_flux_calibration_inputs is not None:
             flux_calibration_start_index: int = (
                 self.number_of_atmospheric_parameters
                 + calculate_number_of_error_inflation_parameters(
@@ -586,17 +587,12 @@ class JAXLikelihood:
                 )
             )
 
-            for calibration_index, calibration_name in enumerate(
-                self.names[
-                    flux_calibration_start_index : flux_calibration_start_index
-                    + len(self.flux_calibration_masks)
-                ]
-            ):
-                flux_calibration_factors[calibration_name] = float(
-                    best_fit_parameters[
-                        flux_calibration_start_index + calibration_index
-                    ]
+            flux_calibration_factors: dict[str, float] = dict(
+                zip(
+                    self.names[flux_calibration_start_index:],
+                    map(float, best_fit_parameters[flux_calibration_start_index:]),
                 )
+            )
 
         effective_temperature, C_to_O_ratio, metallicity = (
             self.evaluate_custom_model_metrics(best_fit_parameters)

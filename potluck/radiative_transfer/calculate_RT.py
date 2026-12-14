@@ -36,6 +36,7 @@ from potluck.material.two_stream import (
 )
 from potluck.material.types import TwoStreamParameters
 from potluck.opacities.compile_crosssection_data import curate_gas_crosssection_catalog
+from potluck.radiative_transfer.calculate_RT_jax import EmissionSolverName
 from potluck.radiative_transfer.RT_exact_emission import exact_emission_flux
 from potluck.radiative_transfer.RT_in_transmission import (
     calculate_transmission_spectrum,
@@ -92,11 +93,9 @@ STREAM_WEIGHTS: Final[Float[Array, " cosine_angle"]] = jnp.array(
 
 EMISSION_SOLVER: str = "toon1989"
 
-# The scattering solvers a forward model can choose by its "emission_solver"
-# attribute. The exact non-scattering solver selected by EMISSION_SOLVER takes
-# precedence.
-DEFAULT_EMISSION_SOLVER_NAME: str = "Toon1989"
-EMISSION_SOLVERS: dict[str, Callable] = {
+
+DEFAULT_EMISSION_SOLVER_NAME: EmissionSolverName = "Toon1989"
+EMISSION_SOLVERS: dict[EmissionSolverName, Callable] = {
     "Toon1989": RT_Toon1989,
     "Rooney2024_SH2": RT_Rooney2024_SH2,
     "Rooney2024_SH4": RT_Rooney2024_SH4,
@@ -125,7 +124,7 @@ def should_use_exact_solver(
 
 def run_emission_solver(
     *RT_Toon1989_arguments,
-    emission_solver_name: str = DEFAULT_EMISSION_SOLVER_NAME,
+    emission_solver_name: EmissionSolverName = DEFAULT_EMISSION_SOLVER_NAME,
 ) -> DataArrayWithDimensions[" wavelength"]:
     single_scattering_albedo: DataArrayWithDimensions["wavelength pressure"] = (
         RT_Toon1989_arguments[3]
@@ -148,7 +147,7 @@ def run_emission_solver_over_columns(
     optical_depth_by_column: Float[Array, "column wavelength layer"],
     stream_cosine_angles: Float[Array, " cosine_angle"],
     stream_weights: Float[Array, " cosine_angle"],
-    emission_solver_name: str = DEFAULT_EMISSION_SOLVER_NAME,
+    emission_solver_name: EmissionSolverName = DEFAULT_EMISSION_SOLVER_NAME,
 ) -> Float[Array, "column wavelength"]:
     emitted_fluxes_by_column: list[Float[Array, " wavelength"]] = []
 
