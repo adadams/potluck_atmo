@@ -15,6 +15,7 @@ from nautilus import Prior
 from scipy.stats import truncnorm
 
 from potluck.basic_types import DatasetWithDimensions
+from potluck.constants_and_conversions import MICRONS_TO_CM
 from potluck.material.gases.molecular_metrics import (
     MOLECULAR_WEIGHTS,
     calculate_filler_molecular_weight_in_amu,
@@ -28,6 +29,7 @@ from potluck.model_builders.build_model_with_uniform_chemistry_jax import (
     generate_vertical_structure_model,
 )
 from potluck.model_builders.build_model_with_uniform_chemistry_with_material_slab_clouds_jax import (
+    CloudReferenceExtinctionInputs,
     generate_vertical_structure_model_with_clouds,
 )
 from potluck.radiative_transfer.calculate_RT_jax import (
@@ -73,8 +75,26 @@ CLOUD_PARAMETER_DEFAULTS: Final[dict[str, tuple[float, float, float]]] = {
     "top_log10_pressure": (5.34, 2.0, 7.5),
     "thickness_relative_to_remaining_pressures": (0.15, 0.0, 1.0),
     "log10_mean_particle_radius": (-5.84, -7.0, -2.0),
-    # despite its name, this is ln(sigma_g).
+    # typo that needs fixing once I'm done with these runs; this is actually ln, not log10
     "log10_particle_distribution_standard_deviation": (0.23, 0.1, 1.0),
+}
+
+UNIT_OPTICAL_DEPTH_CLOUD_PARAMETER_DEFAULTS: Final[
+    dict[str, tuple[float, float, float]]
+] = {
+    "log10_unit_optical_depth_pressure": (6.0, 2.0, 10.0),
+    "top_pressure_fraction": (0.5, 0.001, 0.999),
+    **{
+        parameter_suffix: defaults
+        for parameter_suffix, defaults in CLOUD_PARAMETER_DEFAULTS.items()
+        if parameter_suffix not in ("uniform_log_mixing_ratio", "top_log10_pressure")
+    },
+}
+CLOUD_PARAMETER_DEFAULTS_BY_DENSITY_PARAMETERIZATION: Final[
+    dict[str, dict[str, tuple[float, float, float]]]
+] = {
+    "log10_mixing_ratio": CLOUD_PARAMETER_DEFAULTS,
+    "log10_unit_optical_depth_pressure": UNIT_OPTICAL_DEPTH_CLOUD_PARAMETER_DEFAULTS,
 }
 AREAL_FILLING_FRACTION_DEFAULTS: Final[tuple[float, float, float]] = (0.29, 0.0, 1.0)
 
@@ -93,6 +113,8 @@ CLOUD_INDEX_KEYS_BY_PARAMETER_SUFFIX: Final[dict[str, str]] = {
     "log10_particle_distribution_standard_deviation": (
         "cloud_log10_particle_distribution_standard_deviation"
     ),
+    "log10_unit_optical_depth_pressure": "log10_unit_optical_depth_pressure",
+    "top_pressure_fraction": "top_pressure_fraction",
 }
 
 PHOTOSPHERIC_NODE_INDEX: Final[int] = 5
@@ -249,21 +271,24 @@ def build_atmospheric_parameter_specifications(
     ]
 
     for cloud_specification in case_specification.clouds:
+        cloud_parameter_defaults: dict[str, tuple[float, float, float]] = (
+            find_cloud_parameter_defaults(cloud_specification)
+        )
         unknown_parameter_suffixes: set[str] = set(
             cloud_specification.parameter_bounds
-        ) - set(CLOUD_PARAMETER_DEFAULTS)
+        ) - set(cloud_parameter_defaults)
         if unknown_parameter_suffixes:
             raise ValueError(
                 f"The parameter_bounds of cloud {cloud_specification.species!r} name "
                 f"{sorted(unknown_parameter_suffixes)}, which are not cloud parameters; "
-                f"use any of {list(CLOUD_PARAMETER_DEFAULTS)}."
+                f"use any of {list(cloud_parameter_defaults)}."
             )
 
         for parameter_suffix, (
             default_initial_value,
             default_lower_bound,
             default_upper_bound,
-        ) in CLOUD_PARAMETER_DEFAULTS.items():
+        ) in cloud_parameter_defaults.items():
             parameter_name: str = (
                 f"{cloud_specification.parameter_prefix}_{parameter_suffix}"
             )
@@ -465,6 +490,88 @@ def build_prior_from_parameter_specifications(
 
 
 # TODO: docstring (no description yet).
+def find_cloud_parameter_defaults(
+    cloud_specification: CloudSpecification,
+) -> dict[str, tuple[float, float, float]]:
+    if (
+        cloud_specification.density_parameterization
+        not in CLOUD_PARAMETER_DEFAULTS_BY_DENSITY_PARAMETERIZATION
+    ):
+        raise ValueError(
+            f"Cloud {cloud_specification.species!r} has density_parameterization "
+            f"{cloud_specification.density_parameterization!r}; use one of "
+            f"{list(CLOUD_PARAMETER_DEFAULTS_BY_DENSITY_PARAMETERIZATION)}."
+        )
+    if (
+        cloud_specification.density_parameterization
+        == "log10_unit_optical_depth_pressure"
+        and cloud_specification.reference_wavelength_in_microns is None
+    ):
+        raise ValueError(
+            f"Cloud {cloud_specification.species!r} is placed by its unit-optical-depth "
+            "pressure, so it needs reference_wavelength_in_microns."
+        )
+
+    cloud_parameter_defaults: dict[str, tuple[float, float, float]] = (
+        CLOUD_PARAMETER_DEFAULTS_BY_DENSITY_PARAMETERIZATION[
+            cloud_specification.density_parameterization
+        ]
+    )
+
+    return cloud_parameter_defaults
+
+
+# TODO: docstring (no description yet).
+def build_cloud_reference_extinction_inputs(
+    cloud_static_inputs: JAXCloudStaticInputs,
+    cloud_specifications: Sequence[CloudSpecification],
+) -> CloudReferenceExtinctionInputs:
+    log_cloud_wavelengths: Float[np.ndarray, " cloud_wavelength"] = np.log(
+        np.array(cloud_static_inputs.cloud_wavelengths_in_cm)
+    )
+    extinction_crosssections_by_species: Float[
+        np.ndarray, "cloud_species particle_radius cloud_wavelength"
+    ] = np.array(cloud_static_inputs.cloud_absorption_opacities) + np.array(
+        cloud_static_inputs.cloud_scattering_opacities
+    )
+
+    extinction_crosssections_at_reference_wavelengths: Float[
+        np.ndarray, "cloud_species particle_radius"
+    ] = np.array(
+        [
+            [
+                np.interp(
+                    np.log(
+                        cloud_specification.reference_wavelength_in_microns
+                        * MICRONS_TO_CM
+                    ),
+                    log_cloud_wavelengths,
+                    extinction_crosssections_at_radius,
+                )
+                for extinction_crosssections_at_radius in extinction_crosssections
+            ]
+            for cloud_specification, extinction_crosssections in zip(
+                cloud_specifications, extinction_crosssections_by_species
+            )
+        ]
+    )
+
+    cloud_reference_extinction_inputs: CloudReferenceExtinctionInputs = (
+        CloudReferenceExtinctionInputs(
+            particle_radii_in_cm=jnp.array(cloud_static_inputs.particle_radii),
+            particle_radius_bin_widths_in_cm=jnp.array(
+                cloud_static_inputs.particle_radius_bin_widths
+            ),
+            extinction_crosssections_in_cm2=jnp.array(
+                extinction_crosssections_at_reference_wavelengths
+            ),
+        )
+    )
+
+    return cloud_reference_extinction_inputs
+
+
+# TODO: docstring (no description yet).
 def compile_cloud_parameter_indices(
     cloud_specifications: Sequence[CloudSpecification],
     parameter_indices: Mapping[str, int],
@@ -473,12 +580,10 @@ def compile_cloud_parameter_indices(
 
     for cloud_specification in cloud_specifications:
         indices_for_species: dict[str, int] = {
-            cloud_index_key: parameter_indices[
+            CLOUD_INDEX_KEYS_BY_PARAMETER_SUFFIX[parameter_suffix]: parameter_indices[
                 f"{cloud_specification.parameter_prefix}_{parameter_suffix}"
             ]
-            for parameter_suffix, cloud_index_key in (
-                CLOUD_INDEX_KEYS_BY_PARAMETER_SUFFIX.items()
-            )
+            for parameter_suffix in find_cloud_parameter_defaults(cloud_specification)
         }
 
         if cloud_specification.areal_filling_fraction_parameter_name is not None:
@@ -757,6 +862,17 @@ def build_jax_likelihood_from_case(
             ),
             sodium_index=sodium_index,
             potassium_index=potassium_index,
+            cloud_reference_extinction_inputs=(
+                build_cloud_reference_extinction_inputs(
+                    cloud_static_inputs, case_specification.clouds
+                )
+                if any(
+                    cloud_specification.density_parameterization
+                    == "log10_unit_optical_depth_pressure"
+                    for cloud_specification in case_specification.clouds
+                )
+                else None
+            ),
         )
         if case_specification.clouds
         else generate_vertical_structure_model(

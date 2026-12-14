@@ -82,3 +82,50 @@ def calculate_cloud_number_densities_by_layer(
     )
 
     return cloud_number_densities_by_layer
+
+
+# TODO: docstring (no description yet).
+def calculate_log_normal_extinction_crosssection_per_particle(
+    mean_particle_radius_in_cm: Float[Array, ""],
+    log_normal_width: Float[Array, ""],
+    particle_radii_in_cm: Float[Array, " particle_radius"],
+    particle_radius_bin_widths_in_cm: Float[Array, " particle_radius"],
+    extinction_crosssections_in_cm2: Float[Array, " particle_radius"],
+) -> Float[Array, ""]:
+    log_radius_offsets: Float[Array, " particle_radius"] = jnp.log(
+        particle_radii_in_cm / mean_particle_radius_in_cm
+    )
+
+    particle_fractions_per_radius: Float[Array, " particle_radius"] = jnp.exp(
+        -(log_radius_offsets**2) / (2.0 * log_normal_width**2)
+    ) / (particle_radii_in_cm * jnp.sqrt(2.0 * jnp.pi) * log_normal_width)
+
+    extinction_crosssection_per_particle_in_cm2: Float[Array, ""] = jnp.sum(
+        particle_fractions_per_radius
+        * particle_radius_bin_widths_in_cm
+        * extinction_crosssections_in_cm2
+    )
+
+    return extinction_crosssection_per_particle_in_cm2
+
+
+# TODO: docstring (no description yet).
+def convert_unit_optical_depth_pressure_to_cloud_top_and_mixing_ratio(
+    log10_unit_optical_depth_pressure_in_barye: Float[Array, ""],
+    top_pressure_fraction: Float[Array, ""],
+    extinction_crosssection_per_particle_in_cm2: Float[Array, ""],
+    mean_molecular_weight_in_g: Float[Array, ""],
+    surface_gravity_in_cgs: Float[Array, ""],
+) -> tuple[Float[Array, ""], Float[Array, ""]]:
+    cloud_top_log10_pressure: Float[Array, ""] = (
+        log10_unit_optical_depth_pressure_in_barye + jnp.log10(top_pressure_fraction)
+    )
+
+    log10_uniform_cloud_mixing_ratio: Float[Array, ""] = (
+        jnp.log10(mean_molecular_weight_in_g * surface_gravity_in_cgs)
+        - jnp.log10(extinction_crosssection_per_particle_in_cm2)
+        - log10_unit_optical_depth_pressure_in_barye
+        - jnp.log10(1.0 - top_pressure_fraction)
+    )
+
+    return cloud_top_log10_pressure, log10_uniform_cloud_mixing_ratio

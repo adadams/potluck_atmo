@@ -31,6 +31,8 @@ class CloudSpecification(msgspec.Struct, kw_only=True):
     parameter_prefix: str = "cloud"
     areal_filling_fraction_parameter_name: str | None = None
     reference_areal_filling_fraction: float = 1.0
+    density_parameterization: str = "log10_mixing_ratio"
+    reference_wavelength_in_microns: float | None = None
     parameter_bounds: dict[str, tuple[float, float]] = msgspec.field(
         default_factory=dict
     )
