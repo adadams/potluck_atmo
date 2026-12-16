@@ -1,4 +1,4 @@
-from typing import Final
+from typing import Final, Literal
 
 import jax
 from jax import Array
@@ -8,6 +8,8 @@ from jaxtyping import Bool, Float, Int
 from potluck.basic_types import PositiveValue, TemperatureValue
 
 DEFAULT_NUMBER_OF_TEMPERATURE_NODES: Final[int] = 9
+
+TemperatureModelName = Literal["monotonic", "free", "monotonic_with_bump"]
 
 
 def create_monotonic_temperature_nodes_from_samples(
@@ -186,7 +188,7 @@ def create_temperature_nodes_from_samples(
     lower_temperature_bound: TemperatureValue,
     upper_temperature_bound: TemperatureValue,
     photospheric_index: int,
-    temperature_model_kind: str = "monotonic",
+    temperature_model_name: TemperatureModelName = "monotonic",
     maximum_node_step: TemperatureValue = 600.0,
 ) -> Float[Array, " node"]:
     temperature_nodes: Float[Array, " node"] = (
@@ -199,7 +201,7 @@ def create_temperature_nodes_from_samples(
             photospheric_index,
             maximum_node_step,
         )
-        if temperature_model_kind == "free"
+        if temperature_model_name == "free"
         else create_monotonic_temperature_nodes_from_samples(
             photospheric_temperature,
             scaled_temperatures_shallower_than_photosphere,
@@ -472,3 +474,26 @@ def general_piette_function(
     )
 
     return TP_profile
+
+
+# TODO: docstring (no description yet).
+def superimpose_gaussian_temperature_bump(
+    log10_pressures_by_level: Float[Array, " level"],
+    temperatures_by_level: Float[Array, " level"],
+    bump_temperature_increase: TemperatureValue,
+    bump_log10_pressure: Float[Array, ""],
+    bump_log10_pressure_width: Float[Array, ""],
+) -> Float[Array, " level"]:
+    # A positive bump on a profile that does not decrease with pressure gives at most
+    # one inversion, and a bump of zero amplitude leaves the profile unchanged.
+    bump_profile: Float[Array, " level"] = bump_temperature_increase * jnp.exp(
+        -0.5
+        * ((log10_pressures_by_level - bump_log10_pressure) / bump_log10_pressure_width)
+        ** 2
+    )
+
+    temperatures_with_bump: Float[Array, " level"] = (
+        temperatures_by_level + bump_profile
+    )
+
+    return temperatures_with_bump

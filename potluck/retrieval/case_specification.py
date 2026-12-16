@@ -5,6 +5,7 @@ import msgspec
 
 from potluck.model_statistics.flux_calibration_jax import FluxCalibrationForm
 from potluck.radiative_transfer.calculate_RT_jax import EmissionSolverName
+from potluck.temperature.models_jax import TemperatureModelName
 
 
 class DataSpecification(msgspec.Struct, kw_only=True):
@@ -24,7 +25,7 @@ class AtmosphereSpecification(msgspec.Struct, kw_only=True):
     gas_species: list[str]
     filler_species: str = "h2he"
     h2_filler_fraction: float | None = None
-    temperature_model_kind: str = "monotonic"
+    temperature_model_name: TemperatureModelName = "monotonic"
     maximum_temperature_node_step: float = 600.0
 
 

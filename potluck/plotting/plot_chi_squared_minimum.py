@@ -172,7 +172,7 @@ def convert_temperature_parameters_to_nodes(
     lower_temperature_bound: float,
     upper_temperature_bound: float,
 ) -> DatasetWithDimensions["*shape"]:
-    temperature_model_kind: str = case_specification.atmosphere.temperature_model_kind
+    temperature_model_name: str = case_specification.atmosphere.temperature_model_name
     temperature_parameters: list[Float[np.ndarray, "*shape"]] = [
         temperature_parameters_by_name[parameter_name]
         for parameter_name in TEMPERATURE_SAMPLE_PARAMETER_NAMES
@@ -185,7 +185,7 @@ def convert_temperature_parameters_to_nodes(
             upper_temperature_bound,
             case_specification.atmosphere.maximum_temperature_node_step,
         )
-        if temperature_model_kind == "free"
+        if temperature_model_name == "free"
         else create_monotonic_temperature_nodes_from_HD106906b_samples(
             *temperature_parameters,
             lower_temperature_bound,

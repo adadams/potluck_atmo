@@ -9,13 +9,11 @@ from jax import Array
 from jax import numpy as jnp
 from jaxtyping import Float, Int
 
-from potluck.radiative_transfer.calculate_RT_jax import JAXDynamicInputs
 from potluck.constants_and_conversions import (
     AMU_IN_GRAMS,
     JUPITER_RADIUS_IN_CM,
     PARSEC_TO_CM,
 )
-from potluck.vertical.density import calculate_mass_from_radius_and_surface_gravity
 from potluck.material.absorbing.Hminus_functions_jax import (
     calculate_h_minus_mixing_ratios,
 )
@@ -29,16 +27,20 @@ from potluck.material.gases.molecular_metrics_jax import (
     mixing_ratios_to_number_densities_by_species,
 )
 from potluck.material.mixing_ratios_jax import generate_uniform_mixing_ratios
+from potluck.radiative_transfer.calculate_RT_jax import JAXDynamicInputs
 from potluck.temperature.models_jax import (
+    TemperatureModelKind,
     calculate_smoothing_sigma,
     create_temperature_nodes_from_samples,
     general_piette_function,
+    superimpose_gaussian_temperature_bump,
 )
 from potluck.vertical.altitude_jax import (
     altitudes_by_level_to_path_lengths,
     calculate_altitude_profile,
     convert_data_by_level_to_by_layer,
 )
+from potluck.vertical.density import calculate_mass_from_radius_and_surface_gravity
 
 DEFAULT_LOG10_PRESSURE_NODES_IN_CGS: Final[tuple[float, ...]] = (
     2,
@@ -64,6 +66,11 @@ DEEPER_TEMPERATURE_PARAMETER_NAMES: Final[tuple[str, ...]] = (
     "scaled_temperature_10bar",
     "scaled_temperature_30bar",
     "scaled_temperature_100bar",
+)
+TEMPERATURE_BUMP_PARAMETER_NAMES: Final[tuple[str, ...]] = (
+    "temperature_bump_increase",
+    "temperature_bump_log10_pressure",
+    "temperature_bump_log10_pressure_width",
 )
 
 
@@ -91,7 +98,7 @@ class FixedVerticalStructureInputs:
 
     distance_to_system_in_cm: float = 0.0
 
-    temperature_model_kind: str = "monotonic"
+    temperature_model_kind: TemperatureModelKind = "monotonic"
     maximum_temperature_node_step: float = 600.0
 
     species_order: list = field(default_factory=list)
@@ -106,7 +113,7 @@ def build_fixed_vertical_structure_inputs(
     upper_temperature_bound: float = 4000.0,
     photospheric_index: int = 5,
     smoothing_parameter: float = 0.3,
-    temperature_model_kind: str = "monotonic",
+    temperature_model_kind: TemperatureModelKind = "monotonic",
     maximum_temperature_node_step: float = 600.0,
     species_order: list[str] | None = None,
     species_molecular_weights_in_amu: Float[np.ndarray, " species"] | None = None,
@@ -240,6 +247,18 @@ def build_temperature_profile(
         temperature_nodes,
         smoothing_sigma,
     )
+
+    if fixed_vertical_structure_inputs.temperature_model_kind == "monotonic_with_bump":
+        temperatures_by_level: Float[Array, " level"] = (
+            superimpose_gaussian_temperature_bump(
+                fixed_vertical_structure_inputs.log_pressures_by_level,
+                temperatures_by_level,
+                *[
+                    physical_parameters[parameter_indices[parameter_name]]
+                    for parameter_name in TEMPERATURE_BUMP_PARAMETER_NAMES
+                ],
+            )
+        )
 
     return temperatures_by_level
 

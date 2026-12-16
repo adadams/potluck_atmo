@@ -25,6 +25,7 @@ from potluck.model_builders.build_model_with_uniform_chemistry_jax import (
     DEFAULT_LOG10_PRESSURE_NODES_IN_CGS,
     PHOTOSPHERIC_TEMPERATURE_PARAMETER_NAME,
     SHALLOWER_TEMPERATURE_PARAMETER_NAMES,
+    TEMPERATURE_BUMP_PARAMETER_NAMES,
     FixedVerticalStructureInputs,
     generate_vertical_structure_model,
 )
@@ -73,6 +74,11 @@ from potluck.temperature.models import PietteHD106906bTemperatureModelParameters
 from potluck.xarray_functional_wrappers import convert_units
 
 DEFAULT_SCALED_TEMPERATURE_INITIAL_VALUE: Final[float] = 0.5
+TEMPERATURE_BUMP_PARAMETER_SETTINGS: Final[dict[str, tuple[float, float, float]]] = {
+    "temperature_bump_increase": (0.0, 0.0, 1000.0),
+    "temperature_bump_log10_pressure": (5.0, 2.0, 6.0),
+    "temperature_bump_log10_pressure_width": (0.5, 0.15, 1.0),
+}
 DEFAULT_GAS_INITIAL_LOG_ABUNDANCE: Final[float] = -6.0
 
 CLOUD_PARAMETER_DEFAULTS: Final[dict[str, tuple[float, float, float]]] = {
@@ -271,6 +277,20 @@ def build_atmospheric_parameter_specifications(
             SHALLOWER_TEMPERATURE_PARAMETER_NAMES + DEEPER_TEMPERATURE_PARAMETER_NAMES
         )
     ]
+
+    if case_specification.atmosphere.temperature_model_name == "monotonic_with_bump":
+        parameter_specifications += [
+            ParameterSpecification(
+                bump_parameter_name,
+                find_initial_value(
+                    case_specification,
+                    bump_parameter_name,
+                    TEMPERATURE_BUMP_PARAMETER_SETTINGS[bump_parameter_name][0],
+                ),
+                *TEMPERATURE_BUMP_PARAMETER_SETTINGS[bump_parameter_name][1:],
+            )
+            for bump_parameter_name in TEMPERATURE_BUMP_PARAMETER_NAMES
+        ]
 
     parameter_specifications += [
         ParameterSpecification(
@@ -953,7 +973,7 @@ def build_jax_likelihood_from_case(
             distance_to_system_in_cm=float(
                 np.array(reference_dynamic_inputs.distance_to_system_in_cm)
             ),
-            temperature_model_kind=case_specification.atmosphere.temperature_model_kind,
+            temperature_model_name=case_specification.atmosphere.temperature_model_name,
             maximum_temperature_node_step=(
                 case_specification.atmosphere.maximum_temperature_node_step
             ),
