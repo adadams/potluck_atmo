@@ -29,7 +29,7 @@ from potluck.material.gases.molecular_metrics_jax import (
 from potluck.material.mixing_ratios_jax import generate_uniform_mixing_ratios
 from potluck.radiative_transfer.calculate_RT_jax import JAXDynamicInputs
 from potluck.temperature.models_jax import (
-    TemperatureModelKind,
+    TemperatureModelName,
     calculate_smoothing_sigma,
     create_temperature_nodes_from_samples,
     general_piette_function,
@@ -98,7 +98,7 @@ class FixedVerticalStructureInputs:
 
     distance_to_system_in_cm: float = 0.0
 
-    temperature_model_kind: TemperatureModelKind = "monotonic"
+    temperature_model_name: TemperatureModelName = "monotonic"
     maximum_temperature_node_step: float = 600.0
 
     species_order: list = field(default_factory=list)
@@ -113,7 +113,7 @@ def build_fixed_vertical_structure_inputs(
     upper_temperature_bound: float = 4000.0,
     photospheric_index: int = 5,
     smoothing_parameter: float = 0.3,
-    temperature_model_kind: TemperatureModelKind = "monotonic",
+    temperature_model_name: TemperatureModelName = "monotonic",
     maximum_temperature_node_step: float = 600.0,
     species_order: list[str] | None = None,
     species_molecular_weights_in_amu: Float[np.ndarray, " species"] | None = None,
@@ -155,7 +155,7 @@ def build_fixed_vertical_structure_inputs(
             upper_temperature_bound=upper_temperature_bound,
             photospheric_index=photospheric_index,
             smoothing_parameter=smoothing_parameter,
-            temperature_model_kind=temperature_model_kind,
+            temperature_model_name=temperature_model_name,
             maximum_temperature_node_step=maximum_temperature_node_step,
             species_molecular_weights_in_amu=jnp.array(
                 species_molecular_weights_in_amu
@@ -237,7 +237,7 @@ def build_temperature_profile(
         fixed_vertical_structure_inputs.lower_temperature_bound,
         fixed_vertical_structure_inputs.upper_temperature_bound,
         fixed_vertical_structure_inputs.photospheric_index,
-        fixed_vertical_structure_inputs.temperature_model_kind,
+        fixed_vertical_structure_inputs.temperature_model_name,
         fixed_vertical_structure_inputs.maximum_temperature_node_step,
     )
 
@@ -248,7 +248,7 @@ def build_temperature_profile(
         smoothing_sigma,
     )
 
-    if fixed_vertical_structure_inputs.temperature_model_kind == "monotonic_with_bump":
+    if fixed_vertical_structure_inputs.temperature_model_name == "monotonic_with_bump":
         temperatures_by_level: Float[Array, " level"] = (
             superimpose_gaussian_temperature_bump(
                 fixed_vertical_structure_inputs.log_pressures_by_level,
