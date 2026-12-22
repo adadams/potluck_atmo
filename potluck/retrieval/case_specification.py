@@ -16,7 +16,7 @@ class DataSpecification(msgspec.Struct, kw_only=True):
     flux_calibration_forms: dict[str, FluxCalibrationForm] = msgspec.field(
         default_factory=dict
     )
-    resolving_power: float
+    resolving_power: float | None = None
     H2_collision_induced_absorption_filename: str | None = None
     include_error_inflation: bool = True
 

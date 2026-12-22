@@ -16,6 +16,10 @@ from potluck.model_builders.build_model_with_uniform_chemistry_with_material_sla
     UniformGasChemistryInputs,
 )
 from potluck.retrieval.case_specification import CaseSpecification
+from potluck.spectrum.bin import (
+    LINE_SPREAD_VARIABLE_NAMES,
+    check_for_line_spread_functions,
+)
 from potluck.temperature.models import (
     PietteHD106906bTemperatureModelArguments,
     generate_piette_model_for_HD106906b,
@@ -210,6 +214,20 @@ def build_model_from_inputs(
             spectral_groups=reference_model.spectral_group,
         )
     )
+
+    if check_for_line_spread_functions(reference_model):
+        observable_inputs: DatasetWithDimensions[" wavelength"] = (
+            observable_inputs.assign(
+                {
+                    variable_name: (
+                        ("wavelength",),
+                        reference_model[variable_name].values,
+                        reference_model[variable_name].attrs,
+                    )
+                    for variable_name in LINE_SPREAD_VARIABLE_NAMES
+                }
+            )
+        )
 
     if model_has_clouds:
         cloud_crosssection_catalog: xr.DataTree = xr.open_datatree(

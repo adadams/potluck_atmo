@@ -1,6 +1,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
+from typing import Final
 
 import numpy as np
 import xarray as xr
@@ -8,8 +9,12 @@ from jaxtyping import Bool, Float
 from scipy.special import erf
 from spectres import spectres
 
-from potluck.basic_types import DataArrayWithDimensions
-from potluck.spectrum.bin_jax import make_bins, make_resampling_matrix
+from potluck.basic_types import DataArrayWithDimensions, DatasetWithDimensions
+from potluck.spectrum.bin_jax import (
+    make_bins,
+    make_line_spread_resampling_matrix,
+    make_resampling_matrix,
+)
 from potluck.spectrum.convolve import (
     FWHM_PER_STANDARD_DEVIATION,
     convert_resolving_power_to_FWHM_in_model_pixels,
@@ -20,6 +25,7 @@ from potluck.spectrum.wavelength import (
     build_wavelength_array,
     calculate_mean_resolution,
 )
+from potluck.xarray_functional_wrappers import convert_units
 
 resample_by_spectres: Callable[
     [xr.DataArray, xr.DataArray, xr.DataArray], xr.DataArray
@@ -162,11 +168,81 @@ def resample_spectral_quantity_with_errors_to_new_wavelengths(
     ), resampled_errors.assign_coords(wavelength=new_wavelengths)
 
 
+LINE_SPREAD_VARIABLE_NAMES: Final[tuple[str, ...]] = (
+    "lower_bin_edge_wavelength",
+    "upper_bin_edge_wavelength",
+    "line_spread_resolving_power",
+)
+
+
+def check_for_line_spread_functions(data: DatasetWithDimensions[" wavelength"]) -> bool:
+    has_line_spread_functions: bool = all(
+        variable_name in data.data_vars for variable_name in LINE_SPREAD_VARIABLE_NAMES
+    )
+
+    return has_line_spread_functions
+
+
+# TODO: docstring
+def make_line_spread_resampling_matrix_for_data(
+    model_wavelengths_in_cm: Float[np.ndarray, " wavelength"],
+    data: DatasetWithDimensions[" wavelength"],
+) -> Float[np.ndarray, "data_point wavelength"]:
+    lower_bin_edges_in_cm: Float[np.ndarray, " data_point"] = convert_units(
+        data.lower_bin_edge_wavelength, {"lower_bin_edge_wavelength": "cm"}
+    ).values
+    upper_bin_edges_in_cm: Float[np.ndarray, " data_point"] = convert_units(
+        data.upper_bin_edge_wavelength, {"upper_bin_edge_wavelength": "cm"}
+    ).values
+
+    resampling_matrix: Float[np.ndarray, "data_point wavelength"] = (
+        make_line_spread_resampling_matrix(
+            model_wavelengths_in_cm,
+            lower_bin_edges_in_cm,
+            upper_bin_edges_in_cm,
+            data.line_spread_resolving_power.values,
+        )
+    )
+
+    return resampling_matrix
+
+
+# TODO: docstring
+def resample_spectral_quantity_with_line_spread_functions(
+    model_spectral_quantity: DataArrayWithDimensions[" wavelength"],
+    data: DatasetWithDimensions[" wavelength"],
+) -> DataArrayWithDimensions[" wavelength"]:
+    model_wavelengths_in_cm: Float[np.ndarray, " wavelength"] = convert_units(
+        model_spectral_quantity.wavelength, {"wavelength": "cm"}
+    ).values
+
+    resampling_matrix: Float[np.ndarray, "data_point wavelength"] = (
+        make_line_spread_resampling_matrix_for_data(model_wavelengths_in_cm, data)
+    )
+
+    resampled_spectral_quantity: DataArrayWithDimensions[" wavelength"] = xr.DataArray(
+        data=resampling_matrix @ model_spectral_quantity.values,
+        dims=("wavelength",),
+        coords={
+            "wavelength": data.wavelength,
+            "spectral_group": data.spectral_group,
+        },
+        attrs=model_spectral_quantity.attrs,
+    )
+
+    return resampled_spectral_quantity
+
+
+# The bin edges and resolving powers are kept with the data, so a model can be put
+# through the same line-spread function and bins (make_line_spread_resampling_matrix).
 @dataclass(frozen=True)
 class BinnedSpectrumWithUncertainties:
     wavelengths: Float[np.ndarray, " data_point"]
     fluxes: Float[np.ndarray, " data_point"]
     uncertainties: Float[np.ndarray, " data_point"]
+    lower_bin_edges: Float[np.ndarray, " data_point"]
+    upper_bin_edges: Float[np.ndarray, " data_point"]
+    resolving_powers: Float[np.ndarray, " data_point"]
 
 
 def calculate_native_resolving_powers(
@@ -233,6 +309,7 @@ def bin_spectrum_with_uncertainties_to_resolving_power(
     native_wavelengths: Float[np.ndarray, " native_wavelength"],
     native_fluxes: Float[np.ndarray, " native_wavelength"],
     native_uncertainties: Float[np.ndarray, " native_wavelength"],
+    native_resolving_powers: Float[np.ndarray, " native_wavelength"],
     target_resolving_power: float,
     samples_per_resolution_element: float,
 ) -> BinnedSpectrumWithUncertainties:
@@ -262,10 +339,19 @@ def bin_spectrum_with_uncertainties_to_resolving_power(
         binning_matrix**2 @ native_uncertainties**2
     )
 
+    binned_native_resolving_powers: Float[np.ndarray, " data_point"] = (
+        binning_matrix @ native_resolving_powers
+    )
+
+    binned_bin_edges, _ = make_bins(binned_wavelengths)
+
     binned_spectrum: BinnedSpectrumWithUncertainties = BinnedSpectrumWithUncertainties(
         wavelengths=binned_wavelengths,
         fluxes=binned_fluxes,
         uncertainties=binned_uncertainties,
+        lower_bin_edges=binned_bin_edges[:-1],
+        upper_bin_edges=binned_bin_edges[1:],
+        resolving_powers=binned_native_resolving_powers,
     )
 
     return binned_spectrum
@@ -341,10 +427,15 @@ def convolve_and_bin_spectrum_with_uncertainties_to_resolving_power(
         convolution_and_binning_matrix**2 @ native_uncertainties**2
     )
 
+    binned_bin_edges, _ = make_bins(binned_wavelengths)
+
     binned_spectrum: BinnedSpectrumWithUncertainties = BinnedSpectrumWithUncertainties(
         wavelengths=binned_wavelengths,
         fluxes=binned_fluxes,
         uncertainties=binned_uncertainties,
+        lower_bin_edges=binned_bin_edges[:-1],
+        upper_bin_edges=binned_bin_edges[1:],
+        resolving_powers=np.full_like(binned_wavelengths, target_resolving_power),
     )
 
     return binned_spectrum

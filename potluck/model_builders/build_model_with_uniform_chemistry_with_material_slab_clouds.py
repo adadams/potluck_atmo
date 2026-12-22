@@ -51,7 +51,11 @@ from potluck.radiative_transfer.calculate_RT import (
     calculate_observed_fluxes_with_full_and_patchy_material_clouds_via_two_stream,
     calculate_observed_fluxes_with_material_clouds_via_two_stream,
 )
-from potluck.spectrum.bin import resample_spectral_quantity_to_new_wavelengths
+from potluck.spectrum.bin import (
+    check_for_line_spread_functions,
+    resample_spectral_quantity_to_new_wavelengths,
+    resample_spectral_quantity_with_line_spread_functions,
+)
 from potluck.temperature.protocols import (
     TemperatureModel,
     TemperatureModelConstructor,
@@ -896,6 +900,21 @@ def calculate_material_cloudy_emission_model_with_spectral_groups(
         "observable_parameters"
     ].to_dataset()
 
+    if resolving_power is None and check_for_line_spread_functions(
+        observable_parameters
+    ):
+        emission_fluxes_with_line_spread_functions: DataArrayWithDimensions[
+            " wavelength"
+        ] = (
+            resample_spectral_quantity_with_line_spread_functions(
+                emission_fluxes, observable_parameters
+            )
+            .rename("resampled_emission_flux")
+            .assign_attrs(**emission_fluxes.attrs)
+        )
+
+        return emission_fluxes_with_line_spread_functions
+
     reference_model_wavelengths: xr.DataArray = (
         observable_parameters.wavelength.groupby("spectral_group")
     )
@@ -950,6 +969,21 @@ def calculate_full_and_patchy_cloudy_emission_model_with_spectral_groups(
     observable_parameters: DatasetWithDimensions[" wavelength"] = forward_model_inputs[
         "observable_parameters"
     ].to_dataset()
+
+    if resolving_power is None and check_for_line_spread_functions(
+        observable_parameters
+    ):
+        emission_fluxes_with_line_spread_functions: DataArrayWithDimensions[
+            " wavelength"
+        ] = (
+            resample_spectral_quantity_with_line_spread_functions(
+                emission_fluxes, observable_parameters
+            )
+            .rename("resampled_emission_flux")
+            .assign_attrs(**emission_fluxes.attrs)
+        )
+
+        return emission_fluxes_with_line_spread_functions
 
     reference_model_wavelengths: xr.DataArray = (
         observable_parameters.wavelength.groupby("spectral_group")

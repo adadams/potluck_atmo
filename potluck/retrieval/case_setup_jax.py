@@ -64,6 +64,11 @@ from potluck.retrieval.nautilus_retrieval_jax import (
     run_jax_nautilus_retrieval,
 )
 from potluck.retrieval.parameters import ParameterSpecification
+from potluck.spectrum.bin import (
+    LINE_SPREAD_VARIABLE_NAMES,
+    check_for_line_spread_functions,
+    make_line_spread_resampling_matrix_for_data,
+)
 from potluck.spectrum.bin_jax import make_resampling_matrix_by_spectral_group
 from potluck.spectrum.convolve import (
     calculate_minimum_kernel_margin_in_standard_deviations,
@@ -897,42 +902,63 @@ def build_jax_likelihood_from_case(
         else None
     )
 
-    resampling_matrix: Float[Array, "data_point wavelength"] = jnp.array(
-        make_resampling_matrix_by_spectral_group(
-            model_wavelengths_in_cm,
-            data_wavelengths_in_cm,
-            np.array(data.spectral_group.values),
-        )
-    )
+    resolving_power: float | None = case_specification.data.resolving_power
+    resampling_kernel: Complex[Array, " wavelength"] | None
 
-    resolving_power: float = case_specification.data.resolving_power
-    resampling_FWHM_in_model_pixels: float = (
-        convert_resolving_power_to_FWHM_in_model_pixels(
-            model_wavelengths_in_cm, resolving_power
+    if resolving_power is None:
+        if not check_for_line_spread_functions(data):
+            raise ValueError(
+                "The case specification has no data.resolving_power, so the data file "
+                f"must carry {', '.join(LINE_SPREAD_VARIABLE_NAMES)}."
+            )
+
+        resampling_matrix: Float[Array, "data_point wavelength"] = jnp.array(
+            make_line_spread_resampling_matrix_for_data(model_wavelengths_in_cm, data)
         )
-    )
-    minimum_kernel_margin_in_standard_deviations: float = (
-        calculate_minimum_kernel_margin_in_standard_deviations(
-            model_wavelengths_in_cm, data_wavelengths_in_cm, resolving_power
-        )
-    )
-    print(
-        f"  Resampling kernel: R = {resolving_power:g}, "
-        f"FWHM = {resampling_FWHM_in_model_pixels:.2f} model pixels; data are at least "
-        f"{minimum_kernel_margin_in_standard_deviations:.1f} kernel sigma inside the "
-        "finest part of the model grid"
-    )
-    if minimum_kernel_margin_in_standard_deviations < 5:
+        resampling_kernel = None
         print(
-            "  Warning: the kernel reaches past the finest part of the model grid, "
-            "so it is not a constant-R line-spread function near the data edges."
+            "  Resampling: each data point's line-spread function (R "
+            f"{float(data.line_spread_resolving_power.min()):.0f}-"
+            f"{float(data.line_spread_resolving_power.max()):.0f}) and bin, from the "
+            "data file"
         )
 
-    resampling_kernel: Complex[Array, " wavelength"] = jnp.array(
-        make_convolution_kernel(
-            model_wavelengths_in_cm, FWHM=resampling_FWHM_in_model_pixels
+    else:
+        resampling_matrix: Float[Array, "data_point wavelength"] = jnp.array(
+            make_resampling_matrix_by_spectral_group(
+                model_wavelengths_in_cm,
+                data_wavelengths_in_cm,
+                np.array(data.spectral_group.values),
+            )
         )
-    )
+
+        resampling_FWHM_in_model_pixels: float = (
+            convert_resolving_power_to_FWHM_in_model_pixels(
+                model_wavelengths_in_cm, resolving_power
+            )
+        )
+        minimum_kernel_margin_in_standard_deviations: float = (
+            calculate_minimum_kernel_margin_in_standard_deviations(
+                model_wavelengths_in_cm, data_wavelengths_in_cm, resolving_power
+            )
+        )
+        print(
+            f"  Resampling kernel: R = {resolving_power:g}, "
+            f"FWHM = {resampling_FWHM_in_model_pixels:.2f} model pixels; data are at "
+            f"least {minimum_kernel_margin_in_standard_deviations:.1f} kernel sigma "
+            "inside the finest part of the model grid"
+        )
+        if minimum_kernel_margin_in_standard_deviations < 5:
+            print(
+                "  Warning: the kernel reaches past the finest part of the model grid, "
+                "so it is not a constant-R line-spread function near the data edges."
+            )
+
+        resampling_kernel: Complex[Array, " wavelength"] = jnp.array(
+            make_convolution_kernel(
+                model_wavelengths_in_cm, FWHM=resampling_FWHM_in_model_pixels
+            )
+        )
 
     fixed_vertical_structure_inputs: FixedVerticalStructureInputs = (
         FixedVerticalStructureInputs(
