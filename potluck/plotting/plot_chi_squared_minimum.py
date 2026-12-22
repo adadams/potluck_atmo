@@ -1,5 +1,6 @@
 import argparse
 import json
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Final
 
@@ -10,6 +11,9 @@ from jaxtyping import Bool, Float
 from matplotlib.gridspec import GridSpec
 
 from potluck.basic_types import DataArrayWithDimensions, DatasetWithDimensions
+from potluck.model_builders.build_model_with_uniform_chemistry_jax import (
+    TEMPERATURE_BUMP_PARAMETER_NAMES,
+)
 from potluck.plotting.merged_figure import (
     MergedFigureConfig,
     plot_residuals,
@@ -106,22 +110,21 @@ def draw_temperature_parameters_from_covariance(
     parameter_specifications_by_name: dict[str, ParameterSpecification],
     number_of_draws: int,
     random_number_generator: np.random.Generator,
+    temperature_parameter_names: Sequence[str] = TEMPERATURE_SAMPLE_PARAMETER_NAMES,
 ) -> dict[str, Float[np.ndarray, " draw"]]:
     fitted_parameter_names: list[str] = chi_squared_minimum["fitted_parameter_names"]
     temperature_indices: list[int] = [
         fitted_parameter_names.index(parameter_name)
-        for parameter_name in TEMPERATURE_SAMPLE_PARAMETER_NAMES
+        for parameter_name in temperature_parameter_names
     ]
 
-    # The marginal Gaussian of a subset of parameters is the matching block of the
-    # covariance.
     temperature_covariance: Float[np.ndarray, "node node"] = np.array(
         chi_squared_minimum["covariance_variants"][covariance_variant]["covariance"]
     )[np.ix_(temperature_indices, temperature_indices)]
     best_fit_temperature_parameters: Float[np.ndarray, " node"] = np.array(
         [
             chi_squared_minimum["best_parameters"][parameter_name]
-            for parameter_name in TEMPERATURE_SAMPLE_PARAMETER_NAMES
+            for parameter_name in temperature_parameter_names
         ]
     )
 
@@ -129,18 +132,16 @@ def draw_temperature_parameters_from_covariance(
         best_fit_temperature_parameters, temperature_covariance, size=number_of_draws
     )
 
-    # Draws outside the prior bounds are rejected, so the draws follow the Gaussian
-    # truncated to the prior, as the sampled posterior is.
     lower_bounds: Float[np.ndarray, " node"] = np.array(
         [
             parameter_specifications_by_name[parameter_name].lower_bound
-            for parameter_name in TEMPERATURE_SAMPLE_PARAMETER_NAMES
+            for parameter_name in temperature_parameter_names
         ]
     )
     upper_bounds: Float[np.ndarray, " node"] = np.array(
         [
             parameter_specifications_by_name[parameter_name].upper_bound
-            for parameter_name in TEMPERATURE_SAMPLE_PARAMETER_NAMES
+            for parameter_name in temperature_parameter_names
         ]
     )
     draws_within_bounds: Bool[np.ndarray, " draw"] = np.all(
@@ -159,7 +160,7 @@ def draw_temperature_parameters_from_covariance(
 
     accepted_draws_by_parameter: dict[str, Float[np.ndarray, " draw"]] = {
         parameter_name: draws[draws_within_bounds, node_index]
-        for node_index, parameter_name in enumerate(TEMPERATURE_SAMPLE_PARAMETER_NAMES)
+        for node_index, parameter_name in enumerate(temperature_parameter_names)
     }
 
     return accepted_draws_by_parameter
@@ -337,6 +338,11 @@ def plot_chi_squared_minimum(
         chi_squared_minimum["best_parameters"]
     )
 
+    temperature_bump_parameter_names: list[str] = (
+        list(TEMPERATURE_BUMP_PARAMETER_NAMES)
+        if case_specification.atmosphere.temperature_model_name == "monotonic_with_bump"
+        else []
+    )
     temperature_draws_by_parameter: dict[str, Float[np.ndarray, " draw"]] = (
         draw_temperature_parameters_from_covariance(
             chi_squared_minimum,
@@ -344,6 +350,7 @@ def plot_chi_squared_minimum(
             parameter_specifications_by_name,
             number_of_draws,
             np.random.default_rng(random_seed),
+            [*TEMPERATURE_SAMPLE_PARAMETER_NAMES, *temperature_bump_parameter_names],
         )
     )
     temperature_draws: DatasetWithDimensions[" sample"] = (
@@ -358,7 +365,14 @@ def plot_chi_squared_minimum(
                 np.zeros(
                     len(temperature_draws_by_parameter["scaled_temperature_1bar"])
                 ),
-            )
+            ),
+            **{
+                parameter_name: (
+                    ("sample",),
+                    temperature_draws_by_parameter[parameter_name],
+                )
+                for parameter_name in temperature_bump_parameter_names
+            },
         )
     )
     best_fit_temperature_nodes: DatasetWithDimensions[""] = (
@@ -370,6 +384,11 @@ def plot_chi_squared_minimum(
             case_specification,
             lower_temperature_bound,
             upper_temperature_bound,
+        ).assign(
+            {
+                parameter_name: best_fit_results[parameter_name]
+                for parameter_name in temperature_bump_parameter_names
+            }
         )
     )
 
@@ -400,6 +419,7 @@ def plot_chi_squared_minimum(
         ),
         TP_node_variable_names=list(CASE_TEMPERATURE_PROFILE_NODES.temperature_names),
         smoothing_parameter=CASE_TEMPERATURE_PROFILE_NODES.smoothing_parameter,
+        temperature_bump_parameter_names=temperature_bump_parameter_names,
     )
 
     figure: plt.Figure = plt.figure(figsize=merged_figure_config.figsize)

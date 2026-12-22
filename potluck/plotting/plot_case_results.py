@@ -174,18 +174,28 @@ def calculate_cloud_spans_in_log10_bar(
     cloud_spans_by_species: dict[str, tuple[float, float]] = {}
 
     for cloud_specification in case_specification.clouds:
-        cloud_top_log10_pressure_in_bar: float = (
+        prefix: str = cloud_specification.parameter_prefix
+        cloud_top_log10_pressure_in_cgs: float = (
             float(
                 maximum_likelihood_results[
-                    f"{cloud_specification.parameter_prefix}_top_log10_pressure"
+                    f"{prefix}_log10_unit_optical_depth_pressure"
                 ].item()
             )
-            - 6.0
+            + np.log10(
+                float(
+                    maximum_likelihood_results[f"{prefix}_top_pressure_fraction"].item()
+                )
+            )
+            if cloud_specification.density_parameterization
+            == "log10_unit_optical_depth_pressure"
+            else float(
+                maximum_likelihood_results[f"{prefix}_top_log10_pressure"].item()
+            )
         )
+        cloud_top_log10_pressure_in_bar: float = cloud_top_log10_pressure_in_cgs - 6.0
         thickness_relative_to_remaining_pressures: float = float(
             maximum_likelihood_results[
-                f"{cloud_specification.parameter_prefix}"
-                "_thickness_relative_to_remaining_pressures"
+                f"{prefix}_thickness_relative_to_remaining_pressures"
             ].item()
         )
 

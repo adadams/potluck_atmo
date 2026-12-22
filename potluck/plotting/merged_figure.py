@@ -76,6 +76,8 @@ class MergedFigureConfig:
     TP_node_variable_names: list[str] = field(default_factory=list)
     log_pressure_nodes_cgs: Float[np.ndarray, " node"] | None = None
     smoothing_parameter: float = 0.3
+    # if a non-monotonic ``bump'' is included in the T-P profile
+    temperature_bump_parameter_names: list[str] = field(default_factory=list)
 
     colorbar_width: float = 0.012
     colorbar_pad: float = 0.005
@@ -285,6 +287,7 @@ def plot_temperature_pressure_profile(
             log_pressure_nodes_cgs,
             profile_log10_pressure_bar,
             config.smoothing_parameter,
+            temperature_bump_parameter_names=config.temperature_bump_parameter_names,
         )
     )
     weighted_percentile_profiles: Float[np.ndarray, "percentile profile_pressure"] = (

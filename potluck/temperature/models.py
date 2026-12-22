@@ -429,6 +429,27 @@ def general_piette_function(
     return TP_profile
 
 
+# TODO: docstring (no description yet).
+def superimpose_gaussian_temperature_bump(
+    log10_pressures_by_level: Float[np.ndarray, " level"],
+    temperatures_by_level: Float[np.ndarray, " level"],
+    bump_temperature_increase: TemperatureValue,
+    bump_log10_pressure: float,
+    bump_log10_pressure_width: float,
+) -> Float[np.ndarray, " level"]:
+    bump_profile: Float[np.ndarray, " level"] = bump_temperature_increase * np.exp(
+        -0.5
+        * ((log10_pressures_by_level - bump_log10_pressure) / bump_log10_pressure_width)
+        ** 2
+    )
+
+    temperatures_with_bump: Float[np.ndarray, " level"] = (
+        temperatures_by_level + bump_profile
+    )
+
+    return temperatures_with_bump
+
+
 class PietteRossTemperatureModelParameters(TemperatureModelParameters):
     temperature_0p001bar: TemperatureValue
     temperature_0p01bar: TemperatureValue
