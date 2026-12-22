@@ -28,7 +28,7 @@ resample_by_spectres: Callable[
     spectres,
     input_core_dims=[["wavelength"], ["wavelength"], ["wavelength"]],
     output_core_dims=[["wavelength"]],
-    exclude_dims=set(("wavelength",)),
+    exclude_dims={"wavelength"},
     keep_attrs=True,
 )
 
@@ -86,7 +86,7 @@ convolve_and_resample_by_spectres = partial(
     convolve_and_bin_with_constant_FWHM,
     input_core_dims=[["wavelength"], ["wavelength"], ["wavelength"], []],
     output_core_dims=[["wavelength"]],
-    exclude_dims=set(("wavelength",)),
+    exclude_dims={"wavelength"},
     keep_attrs=True,
 )
 
@@ -101,7 +101,7 @@ convolve_and_resample_with_errors = partial(
         ["wavelength"],
     ],
     output_core_dims=[["wavelength"], ["wavelength"]],
-    exclude_dims=set(("wavelength",)),
+    exclude_dims={"wavelength"},
     keep_attrs=True,
 )
 
@@ -227,6 +227,48 @@ def build_pixel_integrated_gaussian_convolution_matrix(
     )
 
     return convolution_matrix
+
+
+def bin_spectrum_with_uncertainties_to_resolving_power(
+    native_wavelengths: Float[np.ndarray, " native_wavelength"],
+    native_fluxes: Float[np.ndarray, " native_wavelength"],
+    native_uncertainties: Float[np.ndarray, " native_wavelength"],
+    target_resolving_power: float,
+    samples_per_resolution_element: float,
+) -> BinnedSpectrumWithUncertainties:
+    candidate_binned_wavelengths: Float[np.ndarray, " bin"] = build_wavelength_array(
+        minimum_wavelength=native_wavelengths[0],
+        maximum_wavelength=native_wavelengths[-1],
+        effective_resolution=target_resolving_power * samples_per_resolution_element,
+    ).values
+
+    candidate_bin_edges, _ = make_bins(candidate_binned_wavelengths)
+
+    bin_is_inside_data: Bool[np.ndarray, " bin"] = (
+        candidate_bin_edges[:-1] >= native_wavelengths[0]
+    ) & (candidate_bin_edges[1:] <= native_wavelengths[-1])
+
+    binned_wavelengths: Float[np.ndarray, " data_point"] = candidate_binned_wavelengths[
+        bin_is_inside_data
+    ]
+
+    binning_matrix: Float[np.ndarray, "data_point native_wavelength"] = (
+        make_resampling_matrix(native_wavelengths, binned_wavelengths)
+    )
+
+    binned_fluxes: Float[np.ndarray, " data_point"] = binning_matrix @ native_fluxes
+
+    binned_uncertainties: Float[np.ndarray, " data_point"] = np.sqrt(
+        binning_matrix**2 @ native_uncertainties**2
+    )
+
+    binned_spectrum: BinnedSpectrumWithUncertainties = BinnedSpectrumWithUncertainties(
+        wavelengths=binned_wavelengths,
+        fluxes=binned_fluxes,
+        uncertainties=binned_uncertainties,
+    )
+
+    return binned_spectrum
 
 
 def convolve_and_bin_spectrum_with_uncertainties_to_resolving_power(

@@ -8,6 +8,7 @@ from potluck.vertical.altitude import (
     calculate_altitude_profile as decorated_altitude_profile,
 )
 
+# "de-decorating" the function to use with jax (silly but needed for now)
 calculate_altitude_profile: Callable[..., Float[Array, " level"]] = (
     decorated_altitude_profile.__wrapped__.__wrapped__
 )
@@ -16,7 +17,6 @@ calculate_altitude_profile: Callable[..., Float[Array, " level"]] = (
 def altitudes_by_level_to_path_lengths(
     altitudes_by_level: Float[Array, " level"],
 ) -> Float[Array, " layer"]:
-    """The path length of each layer, which is the altitude difference across it."""
     path_lengths_by_layer: Float[Array, " layer"] = -(jnp.diff(altitudes_by_level))
 
     return path_lengths_by_layer
@@ -27,10 +27,6 @@ def convert_data_by_level_to_by_layer(
     pressures_by_level: Float[Array, " level"],
     pressures_by_layer: Float[Array, " layer"],
 ) -> Float[Array, " layer"]:
-    """
-    Linear interpolation in pressure (not log pressure) to the layer midpoints, as
-    the xarray pipeline's `.interp` does.
-    """
     level_indices: Int[Array, " layer"] = jnp.clip(
         jnp.searchsorted(pressures_by_level, pressures_by_layer, side="right") - 1,
         0,

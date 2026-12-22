@@ -13,7 +13,6 @@ from potluck.constants_and_conversions import (
     BAR_TO_BARYE,
     BOLTZMANN_CONSTANT_IN_CGS,
 )
-from potluck.vertical.density import calculate_mass_from_radius_and_surface_gravity
 from potluck.input_importers import import_model_id, import_user_vertical_inputs
 from potluck.input_structs import UserVerticalModelInputs
 from potluck.material.gases.molecular_metrics import (
@@ -25,6 +24,7 @@ from potluck.vertical.altitude import (
     calculate_altitude_profile,
     convert_dataset_by_pressure_levels_to_pressure_layers,
 )
+from potluck.vertical.density import calculate_mass_from_radius_and_surface_gravity
 from potluck.xarray_serialization import XarrayDataArray, XarrayDataset
 
 current_directory: Path = Path(__file__).parent

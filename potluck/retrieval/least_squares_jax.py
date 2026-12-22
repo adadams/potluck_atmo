@@ -8,7 +8,7 @@ import jax
 import numpy as np
 from jax import Array
 from jax import numpy as jnp
-from jaxtyping import Complex, Float, Int
+from jaxtyping import Bool, Complex, Float, Int
 from scipy.optimize import OptimizeResult, least_squares
 
 from potluck.model_statistics.flux_calibration_jax import BandFluxCalibrationInputs
@@ -77,17 +77,36 @@ def generate_forward_mode_jacobian_function(
 def calculate_covariance_from_curvature(
     curvature: Float[np.ndarray, "parameter parameter"],
 ) -> tuple[Float[np.ndarray, "parameter parameter"], float]:
-    diagonal_scales: Float[np.ndarray, " parameter"] = np.sqrt(np.diag(curvature))
-    normalized_curvature: Float[np.ndarray, "parameter parameter"] = curvature / (
-        diagonal_scales[:, None] * diagonal_scales[None, :]
+
+    parameter_is_constrained: Bool[np.ndarray, " parameter"] = np.diag(curvature) > 0
+    constrained_curvature: Float[
+        np.ndarray, "constrained_parameter constrained_parameter"
+    ] = curvature[np.ix_(parameter_is_constrained, parameter_is_constrained)]
+
+    diagonal_scales: Float[np.ndarray, " constrained_parameter"] = np.sqrt(
+        np.diag(constrained_curvature)
     )
+    normalized_curvature: Float[
+        np.ndarray, "constrained_parameter constrained_parameter"
+    ] = constrained_curvature / (diagonal_scales[:, None] * diagonal_scales[None, :])
     condition_number: float = float(np.linalg.cond(normalized_curvature))
 
-    normalized_covariance: Float[np.ndarray, "parameter parameter"] = np.linalg.inv(
-        normalized_curvature
+    normalized_covariance: Float[
+        np.ndarray, "constrained_parameter constrained_parameter"
+    ] = np.linalg.inv(normalized_curvature)
+    constrained_covariance: Float[
+        np.ndarray, "constrained_parameter constrained_parameter"
+    ] = normalized_covariance / (diagonal_scales[:, None] * diagonal_scales[None, :])
+
+    covariance: Float[np.ndarray, "parameter parameter"] = np.zeros_like(curvature)
+    covariance[np.ix_(parameter_is_constrained, parameter_is_constrained)] = (
+        constrained_covariance
     )
-    covariance: Float[np.ndarray, "parameter parameter"] = normalized_covariance / (
-        diagonal_scales[:, None] * diagonal_scales[None, :]
+    unconstrained_parameter_indices: Int[np.ndarray, " unconstrained_parameter"] = (
+        np.flatnonzero(~parameter_is_constrained)
+    )
+    covariance[unconstrained_parameter_indices, unconstrained_parameter_indices] = (
+        np.inf
     )
 
     return covariance, condition_number
@@ -554,9 +573,31 @@ class LeastSquaresProblem:
             }
 
             if derived_quantity_jacobian is not None:
+                parameter_is_unconstrained: Bool[np.ndarray, " fitted_parameter"] = (
+                    np.isinf(np.diag(covariance))
+                )
+                finite_covariance: Float[
+                    np.ndarray, "fitted_parameter fitted_parameter"
+                ] = np.where(np.isinf(covariance), 0.0, covariance)
                 derived_quantity_covariance: Float[
                     np.ndarray, "derived_quantity derived_quantity"
-                ] = derived_quantity_jacobian @ covariance @ derived_quantity_jacobian.T
+                ] = (
+                    derived_quantity_jacobian
+                    @ finite_covariance
+                    @ derived_quantity_jacobian.T
+                )
+                unbounded_derived_quantity_indices: Int[
+                    np.ndarray, " unbounded_derived_quantity"
+                ] = np.flatnonzero(
+                    np.any(
+                        derived_quantity_jacobian[:, parameter_is_unconstrained] != 0,
+                        axis=1,
+                    )
+                )
+                derived_quantity_covariance[
+                    unbounded_derived_quantity_indices,
+                    unbounded_derived_quantity_indices,
+                ] = np.inf
                 covariance_variant["derived_quantity_standard_errors"] = dict(
                     zip(
                         self.derived_quantity_names,
