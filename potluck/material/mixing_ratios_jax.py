@@ -51,8 +51,8 @@ def calculate_two_level_mixing_ratios_by_species(
     transition_width_in_dex: float,
 ) -> Float[Array, "two_level_species level"]:
     """Shallow and deep mixing ratios joined by a sigmoid in log pressure."""
-    # TODO: this sigmoid transition still has exponential tails, unlike the
-    # compact-support smoothstep edges now used for the cloud slabs.
+    # TODO: this sigmoid transition still has exponential tails, unlike the cubic
+    # boundary smoothing now used for the cloud slabs.
     shallow_mixing_ratios: Float[Array, " two_level_species"] = (
         10.0**shallow_log_mixing_ratios
     )

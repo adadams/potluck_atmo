@@ -21,6 +21,10 @@ from potluck.basic_types import (
     PressureDimension,
     WavelengthDimension,
 )
+from potluck.material.clouds.cloud_metrics_jax import (
+    DEFAULT_SLAB_EDGE_WIDTH_IN_DEX,
+    calculate_sharp_layer_boundary_smoothing,
+)
 from potluck.material.mixing_ratios import (
     calculate_uniform_mixing_ratios_in_slab_multi_layer,
     calculate_uniform_mixing_ratios_in_slab_single_layer,
@@ -381,46 +385,47 @@ def calculate_power_law_cloud_two_stream_parameters_across_wavelengths_with_wave
     )
 
 
+# TODO: docstring
 def calculate_cloud_mixing_ratios_by_layer(
     log10_uniform_cloud_mixing_ratio: LogMixingRatioValue,
     cloud_top_log10_pressure: float,
     cloud_log10_thickness: float,
     log10_pressures_by_level: Float[Array | np.ndarray, " level"] | xr.DataArray,
-):
-    number_of_pressure_levels: int = len(log10_pressures_by_level)
-    number_of_pressure_layers: int = number_of_pressure_levels - 1
+    slab_edge_width_in_dex: float = DEFAULT_SLAB_EDGE_WIDTH_IN_DEX,
+) -> Float[np.ndarray, " layer"]:
+    log10_pressures_by_level: Float[np.ndarray, " level"] = np.asarray(
+        log10_pressures_by_level, dtype=np.float64
+    )
 
-    uniform_cloud_mixing_ratio: float = 10**log10_uniform_cloud_mixing_ratio
+    log10_pressures_by_layer: Float[np.ndarray, " layer"] = (
+        log10_pressures_by_level[1:] + log10_pressures_by_level[:-1]
+    ) / 2
 
-    cloud_top_level_fractional_index, cloud_bottom_level_fractional_index = (
-        convert_cloud_top_pressure_and_thickness_to_top_and_bottom_level_indices(
-            cloud_top_log10_pressure=cloud_top_log10_pressure,
-            cloud_log10_thickness=cloud_log10_thickness,
-            log10_pressures_by_level=log10_pressures_by_level,
+    cloud_bottom_log10_pressure: float = (
+        cloud_top_log10_pressure + cloud_log10_thickness
+    )
+
+    top_edge_weights: Float[np.ndarray, " layer"] = np.asarray(
+        calculate_sharp_layer_boundary_smoothing(
+            jnp.asarray(
+                (log10_pressures_by_layer - cloud_top_log10_pressure)
+                / slab_edge_width_in_dex
+                + 0.5
+            )
+        )
+    )
+    bottom_edge_weights: Float[np.ndarray, " layer"] = np.asarray(
+        calculate_sharp_layer_boundary_smoothing(
+            jnp.asarray(
+                (cloud_bottom_log10_pressure - log10_pressures_by_layer)
+                / slab_edge_width_in_dex
+                + 0.5
+            )
         )
     )
 
-    cloud_top_index: int = int(cloud_top_level_fractional_index)
-    cloud_bottom_index: int = int(cloud_bottom_level_fractional_index)
-
     cloud_mixing_ratios_by_layer: Float[np.ndarray, " layer"] = (
-        calculate_uniform_mixing_ratios_in_slab_multi_layer(
-            slab_top_level_fractional_index=cloud_top_level_fractional_index,
-            slab_top_level_index=cloud_top_index,
-            slab_bottom_level_fractional_index=cloud_bottom_level_fractional_index,
-            slab_bottom_level_index=cloud_bottom_index,
-            uniform_mixing_ratio=uniform_cloud_mixing_ratio,
-            number_of_pressure_layers=number_of_pressure_layers,
-        )
-        if cloud_top_index != cloud_bottom_index
-        else (
-            calculate_uniform_mixing_ratios_in_slab_single_layer(
-                slab_top_level_fractional_index=cloud_top_level_fractional_index,
-                slab_bottom_level_fractional_index=cloud_bottom_level_fractional_index,
-                uniform_mixing_ratio=uniform_cloud_mixing_ratio,
-                number_of_pressure_layers=number_of_pressure_layers,
-            )
-        )
+        10**log10_uniform_cloud_mixing_ratio * top_edge_weights * bottom_edge_weights
     )
 
     return cloud_mixing_ratios_by_layer
