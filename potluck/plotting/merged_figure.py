@@ -72,9 +72,7 @@ class MergedFigureConfig:
 
     lower_row_deepest_log10_pressure_bar: float | None = None
 
-    histogram_insets: list[HistogramInsetConfig] = field(default_factory=list)
     inset_width: float = 0.168
-    inset_y_position: float = 0.60
 
     profile_log10_pressures_in_bar: Float[np.ndarray, " level"] = field(
         default_factory=lambda: np.linspace(-4.0, 2.0, 101)
@@ -143,23 +141,6 @@ def convert_value_to_rgba(
     rgba[:, :, 0] = rgb_color[0]
     rgba[:, :, 1] = rgb_color[1]
     rgba[:, :, 2] = rgb_color[2]
-    rgba[:, :, 3] = gamma_corrected_data * max_alpha
-
-    return rgba
-
-
-def convert_cloud_to_rgba(
-    data_2d: Float[np.ndarray, "layer wavelength"], max_alpha: float = 0.7
-) -> Float[np.ndarray, "layer wavelength 4"]:
-    normalized_data: Float[np.ndarray, "layer wavelength"] = np.clip(data_2d, 0, 1)
-    gamma_corrected_data: Float[np.ndarray, "layer wavelength"] = np.clip(
-        normalized_data**0.5, 0, 1
-    )
-
-    rgba: Float[np.ndarray, "layer wavelength 4"] = np.zeros(
-        (*normalized_data.shape, 4)
-    )
-    rgba[:, :, :3] = 0.0
     rgba[:, :, 3] = gamma_corrected_data * max_alpha
 
     return rgba
@@ -626,217 +607,6 @@ def plot_colorbars(
             colorbar.ax.set_yticklabels([])
 
 
-def plot_histogram_insets(
-    spectrum_axis: plt.Axes,
-    figure: plt.Figure,
-    reconstituted_results: DatasetWithDimensions[" sample"],
-    config: MergedFigureConfig,
-) -> None:
-    if not config.histogram_insets:
-        return
-
-    sample_weights: Float[np.ndarray, " sample"] = np.exp(
-        reconstituted_results.log_weight.values
-        - np.max(reconstituted_results.log_weight.values)
-    )
-    sample_weights /= np.sum(sample_weights)
-
-    figure.canvas.draw()
-
-    spectrum_bounding_box = spectrum_axis.get_position()
-    spectrum_aspect_ratio: float = (
-        spectrum_bounding_box.width / spectrum_bounding_box.height
-    )
-    inset_width: float = config.inset_width
-    inset_height: float = inset_width * spectrum_aspect_ratio
-
-    for inset_config in config.histogram_insets:
-        values: Float[np.ndarray, " sample"] = reconstituted_results[
-            inset_config.variable_name
-        ].values
-        finite_mask: Bool[np.ndarray, " sample"] = np.isfinite(values)
-        values: Float[np.ndarray, " finite_sample"] = values[finite_mask]
-        weights: Float[np.ndarray, " finite_sample"] = sample_weights[finite_mask]
-
-        inset_axis: plt.Axes = spectrum_axis.inset_axes(
-            [*inset_config.position, inset_width, inset_height]
-        )
-        inset_axis.set_box_aspect(1)
-
-        histogram_minimum: float = np.percentile(
-            values, 0.13, weights=weights, method="inverted_cdf"
-        )
-        histogram_maximum: float = np.percentile(
-            values, 99.87, weights=weights, method="inverted_cdf"
-        )
-        histogram_margin: float = (histogram_maximum - histogram_minimum) * 0.05
-        inset_axis.set_xlim(
-            histogram_minimum - histogram_margin, histogram_maximum + histogram_margin
-        )
-
-        inset_axis.hist(
-            values,
-            bins=20,
-            range=(histogram_minimum, histogram_maximum),
-            weights=weights,
-            color="black",
-            alpha=0.7,
-            density=True,
-            histtype="step",
-            linewidth=1.5,
-        )
-        inset_axis.tick_params(
-            axis="x",
-            labelsize=config.tick_label_fontsize,
-            labelrotation=config.tick_rotation,
-            top=False,
-            labeltop=False,
-            bottom=True,
-            labelbottom=True,
-        )
-        inset_axis.xaxis.set_ticks_position("bottom")
-        inset_axis.set_yticks([])
-
-        for spine_name in ("top", "left", "right"):
-            inset_axis.spines[spine_name].set_visible(False)
-
-        median_value: float = np.percentile(
-            values, 50, weights=weights, method="inverted_cdf"
-        )
-        lower_68_percent_bound: float = np.percentile(
-            values, 16, weights=weights, method="inverted_cdf"
-        )
-        upper_68_percent_bound: float = np.percentile(
-            values, 84, weights=weights, method="inverted_cdf"
-        )
-        lower_error: float = median_value - lower_68_percent_bound
-        upper_error: float = upper_68_percent_bound - median_value
-
-        number_format: str = ".0f" if inset_config.integer_format else ".2f"
-        rounding_digits: int = 0 if inset_config.integer_format else 2
-
-        if round(lower_error, rounding_digits) == round(upper_error, rounding_digits):
-            credible_interval_text: str = (
-                f"{inset_config.label} $= {median_value:{number_format}} "
-                f"\\pm {lower_error:{number_format}}$"
-            )
-        else:
-            credible_interval_text: str = (
-                f"{inset_config.label} $= {median_value:{number_format}}"
-                f"^{{+{upper_error:{number_format}}}}"
-                f"_{{-{lower_error:{number_format}}}}$"
-            )
-
-        if inset_config.unit:
-            credible_interval_text += f" {inset_config.unit}"
-
-        inset_axis.text(
-            0.5,
-            1.02,
-            credible_interval_text,
-            transform=inset_axis.transAxes,
-            ha="center",
-            va="bottom",
-            fontsize=16,
-            fontweight="bold",
-        )
-
-
-def create_merged_figure(
-    config: MergedFigureConfig,
-    calibrated_emission_model: DataArrayWithDimensions[" wavelength"],
-    calibrated_data: DatasetWithDimensions[" wavelength"],
-    model_and_data: DatasetWithDimensions[" wavelength"],
-    reconstituted_results: DatasetWithDimensions[" sample"],
-    MLE_reconstituted_results: DatasetWithDimensions[""],
-    contribution_function: DataArrayWithDimensions["wavelength pressure species"],
-    output_filepath: Path,
-) -> plt.Figure:
-    wavelengths_in_microns: Float[np.ndarray, " wavelength"] = (
-        contribution_function.coords["wavelength"].values * 1e4
-    )
-    pressures_in_barye: Float[np.ndarray, " layer"] = contribution_function.coords[
-        "pressure"
-    ].values
-    log10_pressures_in_bar: Float[np.ndarray, " layer"] = (
-        np.log10(pressures_in_barye) - 6.0
-    )
-
-    minimum_wavelength_in_microns: float = min(
-        float(calibrated_emission_model.wavelength.min().values),
-        float(
-            wavelengths_in_microns[0]
-            - (wavelengths_in_microns[1] - wavelengths_in_microns[0]) / 2
-        ),
-    )
-    maximum_wavelength_in_microns: float = max(
-        float(calibrated_emission_model.wavelength.max().values),
-        float(
-            wavelengths_in_microns[-1]
-            + (wavelengths_in_microns[-1] - wavelengths_in_microns[-2]) / 2
-        ),
-    )
-    common_x_minimum: float = minimum_wavelength_in_microns - config.x_pad
-    common_x_maximum: float = maximum_wavelength_in_microns + config.x_pad
-
-    figure: plt.Figure = plt.figure(figsize=config.figsize)
-    grid: GridSpec = GridSpec(
-        3,
-        2,
-        width_ratios=config.width_ratios,
-        height_ratios=config.height_ratios,
-        hspace=config.hspace,
-        wspace=config.wspace,
-        figure=figure,
-    )
-
-    blank_axis: plt.Axes = figure.add_subplot(grid[0, 0])
-    blank_axis.set_visible(False)
-    spectrum_axis: plt.Axes = figure.add_subplot(grid[0, 1])
-    residual_axis: plt.Axes = figure.add_subplot(grid[1, 1], sharex=spectrum_axis)
-    temperature_pressure_axis: plt.Axes = figure.add_subplot(grid[2, 0])
-    contribution_function_axis: plt.Axes = figure.add_subplot(
-        grid[2, 1], sharex=spectrum_axis, sharey=temperature_pressure_axis
-    )
-
-    plot_spectrum(spectrum_axis, calibrated_emission_model, calibrated_data, config)
-    spectrum_axis.set_xlim(common_x_minimum, common_x_maximum)
-
-    plot_histogram_insets(spectrum_axis, figure, reconstituted_results, config)
-
-    plot_residuals(residual_axis, model_and_data, config)
-
-    profile_log10_pressure_bar: Float[np.ndarray, " profile_pressure"] = (
-        config.profile_log10_pressures_in_bar
-    )
-    plot_temperature_pressure_profile(
-        temperature_pressure_axis,
-        reconstituted_results,
-        MLE_reconstituted_results,
-        config,
-        profile_log10_pressure_bar,
-        config.log_pressure_nodes_cgs,
-    )
-
-    plot_contribution_function(
-        contribution_function_axis,
-        contribution_function,
-        wavelengths_in_microns,
-        log10_pressures_in_bar,
-        config,
-        common_x_minimum,
-        common_x_maximum,
-    )
-
-    plot_colorbars(figure, contribution_function_axis, config)
-
-    figure.savefig(output_filepath, bbox_inches="tight", dpi=150)
-    plt.close(figure)
-    print(f"Saved: {output_filepath}")
-
-    return figure
-
-
 def plot_weighted_histogram(
     axis: plt.Axes,
     values: Float[np.ndarray, " sample"],
@@ -935,7 +705,7 @@ def plot_weighted_histogram(
     )
 
 
-def create_merged_figure_v2(
+def create_merged_figure(
     config: MergedFigureConfig,
     calibrated_emission_model: DataArrayWithDimensions[" wavelength"],
     calibrated_data: DatasetWithDimensions[" wavelength"],

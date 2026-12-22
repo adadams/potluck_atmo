@@ -24,7 +24,7 @@ from potluck.plotting.merged_figure import (
     ContributionSpeciesConfig,
     HistogramInsetConfig,
     MergedFigureConfig,
-    create_merged_figure_v2,
+    create_merged_figure,
 )
 from potluck.plotting.model_versus_data import (
     concatenate_spectral_groups_by_wavelength,
@@ -438,7 +438,7 @@ def plot_case_results(
             ),
         )
 
-        create_merged_figure_v2(
+        create_merged_figure(
             config=merged_figure_config,
             calibrated_emission_model=concatenate_spectral_groups_by_wavelength(
                 model_and_data.calibrated_emission_model
@@ -448,7 +448,7 @@ def plot_case_results(
             reconstituted_results=reconstituted_results,
             MLE_reconstituted_results=maximum_likelihood_reconstituted_results,
             contribution_function=contribution_function,
-            output_filepath=output_directory / f"{results_prefix}_merged_figure_v2.pdf",
+            output_filepath=output_directory / f"{results_prefix}_merged_figure.pdf",
             upper_left_histograms=[
                 HistogramInsetConfig(**msgspec.structs.asdict(histogram))
                 for histogram in plotting_specification.upper_left_histograms
