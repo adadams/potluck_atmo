@@ -1,5 +1,6 @@
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Final
 
 import matplotlib.colors as mcolors
 import matplotlib.pyplot as plt
@@ -8,11 +9,14 @@ from jaxtyping import Bool, Float
 from matplotlib import cm
 from matplotlib.gridspec import GridSpec
 from matplotlib.ticker import MultipleLocator
+from matplotlib.typing import ColorType
 
 from potluck.basic_types import DataArrayWithDimensions, DatasetWithDimensions
 from potluck.plotting.temperature_profiles import (
     calculate_temperature_profile_percentiles,
 )
+
+DEFAULT_CLOUD_SPAN_COLOR: Final[str] = "lightgrey"
 
 
 @dataclass
@@ -63,6 +67,8 @@ class MergedFigureConfig:
     cloud_top_log10_pressure_in_bar: float | None = None
     cloud_bottom_log10_pressure_in_bar: float | None = None
     cloud_spans: list[tuple[float, float]] | None = None
+    cloud_spans_by_species: dict[str, tuple[float, float]] = field(default_factory=dict)
+    cloud_colors_by_species: dict[str, ColorType] = field(default_factory=dict)
 
     lower_row_deepest_log10_pressure_bar: float | None = None
 
@@ -84,9 +90,27 @@ class MergedFigureConfig:
     colorbar_gap: float = 0.005
 
 
-def resolve_cloud_spans(config: MergedFigureConfig) -> list[tuple[float, float]]:
+def resolve_cloud_spans(
+    config: MergedFigureConfig,
+) -> list[tuple[float, float, ColorType]]:
+    if config.cloud_spans_by_species:
+        cloud_spans_with_colors: list[tuple[float, float, ColorType]] = [
+            (
+                *cloud_span,
+                config.cloud_colors_by_species.get(
+                    species_name, DEFAULT_CLOUD_SPAN_COLOR
+                ),
+            )
+            for species_name, cloud_span in config.cloud_spans_by_species.items()
+        ]
+
+        return cloud_spans_with_colors
+
+    # The unnamed spans are kept for the older per-case plotting scripts.
     if config.cloud_spans is not None:
-        return config.cloud_spans
+        return [
+            (*cloud_span, DEFAULT_CLOUD_SPAN_COLOR) for cloud_span in config.cloud_spans
+        ]
 
     if (
         config.cloud_top_log10_pressure_in_bar is not None
@@ -96,6 +120,7 @@ def resolve_cloud_spans(config: MergedFigureConfig) -> list[tuple[float, float]]
             (
                 config.cloud_top_log10_pressure_in_bar,
                 config.cloud_bottom_log10_pressure_in_bar,
+                DEFAULT_CLOUD_SPAN_COLOR,
             )
         ]
 
@@ -328,11 +353,12 @@ def plot_temperature_pressure_profile(
     for (
         cloud_top_log10_pressure_in_bar,
         cloud_bottom_log10_pressure_in_bar,
+        cloud_color,
     ) in resolve_cloud_spans(config):
         temperature_pressure_axis.axhspan(
             cloud_top_log10_pressure_in_bar,
             cloud_bottom_log10_pressure_in_bar,
-            facecolor="lightgrey",
+            facecolor=cloud_color,
             edgecolor="grey",
             alpha=0.5,
             zorder=0,
@@ -411,11 +437,12 @@ def plot_contribution_function(
                 for (
                     cloud_top_log10_pressure_in_bar,
                     cloud_bottom_log10_pressure_in_bar,
+                    cloud_color,
                 ) in resolve_cloud_spans(config):
                     contribution_function_axis.axhspan(
                         cloud_top_log10_pressure_in_bar,
                         cloud_bottom_log10_pressure_in_bar,
-                        facecolor="lightgrey",
+                        facecolor=cloud_color,
                         edgecolor="grey",
                         alpha=0.5,
                         zorder=species_config.zorder,

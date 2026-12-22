@@ -419,7 +419,12 @@ def plot_case_results(
             spectral_groups=spectral_group_wavelength_ranges_in_microns,
             model_spectral_group_colors=model_spectral_group_colors,
             data_spectral_group_colors=data_spectral_group_colors,
-            cloud_spans=list(cloud_spans_by_species.values()) or None,
+            cloud_spans_by_species=cloud_spans_by_species,
+            cloud_colors_by_species={
+                species.species_name: species.rgb_color
+                for species in plotting_specification.contribution_species
+                if species.is_cloud
+            },
             lower_row_deepest_log10_pressure_bar=deepest_log10_pressure_in_bar,
             profile_log10_pressures_in_bar=profile_log10_pressures_in_bar,
             log_pressure_nodes_cgs=log10_pressure_nodes_in_cgs,

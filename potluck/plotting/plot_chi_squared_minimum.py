@@ -344,12 +344,14 @@ def plot_chi_squared_minimum(
             plotting_specification.data_spectral_group_colors,
             plotting_specification.data_colormap,
         ),
-        cloud_spans=list(
-            calculate_cloud_spans_in_log10_bar(
-                case_specification, best_fit_results, deepest_log10_pressure_in_bar
-            ).values()
-        )
-        or None,
+        cloud_spans_by_species=calculate_cloud_spans_in_log10_bar(
+            case_specification, best_fit_results, deepest_log10_pressure_in_bar
+        ),
+        cloud_colors_by_species={
+            species.species_name: species.rgb_color
+            for species in plotting_specification.contribution_species
+            if species.is_cloud
+        },
         lower_row_deepest_log10_pressure_bar=deepest_log10_pressure_in_bar,
         profile_log10_pressures_in_bar=profile_log10_pressures_in_bar,
         log_pressure_nodes_cgs=np.array(
@@ -364,11 +366,11 @@ def plot_chi_squared_minimum(
     grid: GridSpec = GridSpec(
         1,
         2,
-        width_ratios=[2.2, 4],
+        width_ratios=[3.7, 4],
         wspace=0.22,
         figure=figure,
     )
-    left_grid = grid[0, 0].subgridspec(2, 1, height_ratios=[1.3, 1], hspace=0.1)
+    left_grid = grid[0, 0].subgridspec(2, 1, height_ratios=[1.5, 1], hspace=0.1)
     right_grid = grid[0, 1].subgridspec(2, 1, height_ratios=[3, 1], hspace=0.05)
 
     table_axis: plt.Axes = figure.add_subplot(left_grid[0, 0])
