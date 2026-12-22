@@ -42,9 +42,11 @@ def list_calibration_parameter_names(
     flux_calibration_parameter_names: list[str] = [
         parameter_name_template.format(spectral_group=spectral_group)
         for spectral_group in case_specification.data.flux_calibration_spectral_groups
-        for parameter_name_template in FLUX_CALIBRATION_PARAMETER_NAME_TEMPLATES_BY_FORM[
-            find_flux_calibration_form(case_specification, spectral_group)
-        ]
+        for parameter_name_template in (
+            FLUX_CALIBRATION_PARAMETER_NAME_TEMPLATES_BY_FORM[
+                find_flux_calibration_form(case_specification, spectral_group)
+            ]
+        )
     ]
 
     calibration_parameter_names: list[str] = [
