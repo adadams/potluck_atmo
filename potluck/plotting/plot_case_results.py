@@ -13,6 +13,9 @@ from potluck.basic_types import DataArrayWithDimensions, DatasetWithDimensions
 from potluck.material.clouds.cloud_metrics import (
     convert_cloud_remaining_fraction_to_thickness,
 )
+from potluck.model_builders.build_model_with_uniform_chemistry_jax import (
+    TEMPERATURE_BUMP_PARAMETER_NAMES,
+)
 from potluck.model_builders.build_model_with_uniform_chemistry_with_material_slab_clouds import (
     EvenlyLogSpacedPressureProfileInputs,
     ureg,
@@ -286,9 +289,12 @@ def plot_case_results(
     temperature_smoothing_parameter: float = (
         CASE_TEMPERATURE_PROFILE_NODES.smoothing_parameter
     )
+    temperature_bump_parameter_names: list[str] = (
+        list(TEMPERATURE_BUMP_PARAMETER_NAMES)
+        if case_specification.atmosphere.temperature_model_name == "monotonic_with_bump"
+        else []
+    )
 
-    # The profiles are evaluated on the case's own pressure levels, since the width
-    # of the smoothing depends on the number of levels.
     profile_log10_pressures_in_bar: Float[np.ndarray, " level"] = (
         convert_pressure_profile_inputs_to_log10_pressures_in_bar(
             load_model_inputs(
@@ -308,6 +314,7 @@ def plot_case_results(
             log10_pressure_nodes_in_cgs,
             profile_log10_pressures_in_bar,
             temperature_smoothing_parameter,
+            temperature_bump_parameter_names=temperature_bump_parameter_names,
         )
         temperature_profile_percentiles.to_netcdf(
             output_directory / f"{results_prefix}_TP_profile_percentiles.nc"
@@ -418,6 +425,7 @@ def plot_case_results(
             log_pressure_nodes_cgs=log10_pressure_nodes_in_cgs,
             TP_node_variable_names=temperature_node_names,
             smoothing_parameter=temperature_smoothing_parameter,
+            temperature_bump_parameter_names=temperature_bump_parameter_names,
             contribution_species=build_contribution_species_configs(
                 plotting_specification.contribution_species,
                 cloud_spans_by_species,

@@ -6,7 +6,7 @@ from pathlib import Path
 sys.path.append(str(Path(__file__).parent.parent.parent))
 import numpy as np
 from jaxtyping import Float
-from msgspec.structs import astuple
+from msgspec.structs import asdict, astuple
 from scipy.interpolate import PchipInterpolator as monotonic_interpolation
 from scipy.ndimage import gaussian_filter1d as gaussian_smoothing
 
@@ -473,6 +473,12 @@ class PietteHD106906bTemperatureModelParameters(TemperatureModelParameters):
     temperature_100bar: TemperatureValue
 
 
+class GaussianTemperatureBumpParameters(TemperatureModelParameters):
+    temperature_bump_increase: TemperatureValue
+    temperature_bump_log10_pressure: float
+    temperature_bump_log10_pressure_width: float
+
+
 class PietteTemperatureModelParameters(TemperatureModelParameters):
     temperature_0p0001bar: TemperatureValue
     temperature_0p001bar: TemperatureValue
@@ -496,9 +502,13 @@ class PietteRossTemperatureModelArguments(TemperatureModelArguments, kw_only=Tru
     model_parameters: PietteRossTemperatureModelParameters
 
 
-class PietteHD106906bTemperatureModelArguments(TemperatureModelArguments, kw_only=True):
+# TOML has no equivalent of none, so a model without a temperature bump leaves the table out entirely.
+class PietteHD106906bTemperatureModelArguments(
+    TemperatureModelArguments, kw_only=True, omit_defaults=True
+):
     model_inputs: TemperatureBounds
     model_parameters: PietteHD106906bTemperatureModelParameters
+    temperature_bump: GaussianTemperatureBumpParameters | None = None
 
 
 def generate_piette_model(
@@ -506,7 +516,7 @@ def generate_piette_model(
 ) -> TemperatureModel:
     log_pressure_nodes: Float[np.ndarray, " node"] = np.array(
         [2, 3, 4, 5, 6, 6.5, 7, 7.5, 8, 8.5]
-    )  # cgs units (1 bar = 1e6 cgs "barye")
+    )  # cgs units (1 bar = 1e6 barye)
 
     temperature_nodes: Float[np.ndarray, " node"] = np.asarray(
         astuple(model_parameters)
@@ -542,7 +552,7 @@ def generate_piette_model_for_HD106906b(
 ) -> TemperatureModel:
     log_pressure_nodes: Float[np.ndarray, " node"] = np.array(
         [2, 3, 4, 5, 6, 6.5, 7, 7.5, 8]
-    )  # cgs units (1 bar = 1e6 cgs "barye")
+    )  # cgs units (1 bar = 1e6 barye)
 
     temperature_nodes: Float[np.ndarray, " node"] = np.asarray(
         astuple(model_parameters)
@@ -552,6 +562,57 @@ def generate_piette_model_for_HD106906b(
         general_piette_function,
         log_pressure_nodes=log_pressure_nodes,
         temperature_nodes=temperature_nodes,
+    )
+
+
+# TODO: docstring
+def calculate_piette_profile_with_gaussian_bump(
+    profile_log_pressures: Float[np.ndarray, " level"],
+    log_pressure_nodes: Float[np.ndarray, " node"],
+    temperature_nodes: Float[np.ndarray, " node"],
+    temperature_bump_increase: TemperatureValue,
+    temperature_bump_log10_pressure: float,
+    temperature_bump_log10_pressure_width: float,
+    smoothing_parameter: PositiveValue = 0.3,
+) -> Float[np.ndarray, " level"]:
+    monotonic_temperatures: Float[np.ndarray, " level"] = general_piette_function(
+        profile_log_pressures,
+        log_pressure_nodes,
+        temperature_nodes,
+        smoothing_parameter,
+    )
+
+    temperatures_with_bump: Float[np.ndarray, " level"] = (
+        superimpose_gaussian_temperature_bump(
+            profile_log_pressures,
+            monotonic_temperatures,
+            temperature_bump_increase,
+            temperature_bump_log10_pressure,
+            temperature_bump_log10_pressure_width,
+        )
+    )
+
+    return temperatures_with_bump
+
+
+# TODO: docstring
+def generate_piette_model_with_bump_for_HD106906b(
+    model_parameters: PietteHD106906bTemperatureModelParameters,
+    temperature_bump: GaussianTemperatureBumpParameters,
+) -> TemperatureModel:
+    log_pressure_nodes: Float[np.ndarray, " node"] = np.array(
+        [2, 3, 4, 5, 6, 6.5, 7, 7.5, 8]
+    )  # cgs units (1 bar = 1e6 barye)
+
+    temperature_nodes: Float[np.ndarray, " node"] = np.asarray(
+        astuple(model_parameters)
+    )
+
+    return partial(
+        calculate_piette_profile_with_gaussian_bump,
+        log_pressure_nodes=log_pressure_nodes,
+        temperature_nodes=temperature_nodes,
+        **asdict(temperature_bump),
     )
 
 

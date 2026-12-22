@@ -399,19 +399,12 @@ def build_temperature_profile(
     return temperatures_by_level_as_xarray
 
 
-def compile_vertical_structure_with_clouds(
-    fundamental_parameters: DatasetWithDimensions[""],
+# TODO: docstring
+def add_h_minus_species_to_gas_chemistry(
     pressure_profile: DatasetWithDimensions[" pressure"],
     temperature_profile: DataArrayWithDimensions[" pressure"],
     gas_chemistry: DatasetWithDimensions[" pressure"],
-    cloud_chemistry: DatasetWithDimensions[" pressure"],
-    additional_attributes: AttrsType | None = None,
-) -> xr.DataTree:
-    planet_mass_in_g: float = calculate_mass_from_radius_and_surface_gravity(
-        fundamental_parameters.planet_radius,  # TODO: check comment. assumed to be pre-processed into cgs
-        fundamental_parameters.planet_gravity,  # TODO: check comment. assumed to be pre-processed into cgs
-    )
-
+) -> DatasetWithDimensions[" pressure"]:
     total_number_density: DataArrayWithDimensions[" pressure"] = (
         calculate_total_number_density(pressure_profile.pressure, temperature_profile)
     )
@@ -442,6 +435,28 @@ def compile_vertical_structure_with_clouds(
     gas_chemistry_with_non_reference_table_species: DatasetWithDimensions[
         " pressure"
     ] = xr.merge([gas_chemistry, hminus_mixing_ratios_by_level])
+
+    return gas_chemistry_with_non_reference_table_species
+
+
+def compile_vertical_structure_with_clouds(
+    fundamental_parameters: DatasetWithDimensions[""],
+    pressure_profile: DatasetWithDimensions[" pressure"],
+    temperature_profile: DataArrayWithDimensions[" pressure"],
+    gas_chemistry: DatasetWithDimensions[" pressure"],
+    cloud_chemistry: DatasetWithDimensions[" pressure"],
+    additional_attributes: AttrsType | None = None,
+) -> xr.DataTree:
+    planet_mass_in_g: float = calculate_mass_from_radius_and_surface_gravity(
+        fundamental_parameters.planet_radius,  # assumed to be pre-processed into cgs
+        fundamental_parameters.planet_gravity,  # assumed to be pre-processed into cgs
+    )
+
+    gas_chemistry_with_non_reference_table_species: DatasetWithDimensions[
+        " pressure"
+    ] = add_h_minus_species_to_gas_chemistry(
+        pressure_profile, temperature_profile, gas_chemistry
+    )
 
     mean_molecular_weight_in_g: float = (
         calculate_mean_molecular_weight(gas_chemistry_with_non_reference_table_species)
@@ -539,7 +554,11 @@ def compile_vertical_structure_with_clouds(
     gas_species_calculated_from_reference_data: list[str] = list(
         gas_chemistry.data_vars
     )
-    other_gas_species: list[str] = list(hminus_mixing_ratios_by_level.data_vars)
+    other_gas_species: list[str] = [
+        species
+        for species in gas_chemistry_with_non_reference_table_species.data_vars
+        if species not in gas_chemistry.data_vars
+    ]
 
     gas_number_densities_by_layer_node: xr.DataTree = xr.DataTree(
         name="gas_number_densities",

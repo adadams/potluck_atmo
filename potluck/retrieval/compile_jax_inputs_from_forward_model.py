@@ -249,10 +249,21 @@ def extract_cloud_static_inputs_from_datatree(
     cloud_species_order: Sequence[str],
 ) -> JAXCloudStaticInputs:
     """The cloud opacity tables, stacked over species."""
-    cloud_crosssection_catalog: xr.DataTree = forward_model_inputs[
-        "reference_data/cloud_crosssection_catalog"
-    ]
+    cloud_static_inputs: JAXCloudStaticInputs = (
+        extract_cloud_static_inputs_from_catalog(
+            forward_model_inputs["reference_data/cloud_crosssection_catalog"],
+            cloud_species_order,
+        )
+    )
 
+    return cloud_static_inputs
+
+
+# TODO: docstring
+def extract_cloud_static_inputs_from_catalog(
+    cloud_crosssection_catalog: xr.DataTree,
+    cloud_species_order: Sequence[str],
+) -> JAXCloudStaticInputs:
     first_cloud_species_catalog: xr.DataTree = cloud_crosssection_catalog[
         cloud_species_order[0]
     ]

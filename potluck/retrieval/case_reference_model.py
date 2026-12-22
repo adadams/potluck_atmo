@@ -1,3 +1,4 @@
+from functools import partial
 from pathlib import Path
 
 import msgspec
@@ -18,7 +19,9 @@ from potluck.retrieval.case_specification import CaseSpecification
 from potluck.temperature.models import (
     PietteHD106906bTemperatureModelArguments,
     generate_piette_model_for_HD106906b,
+    generate_piette_model_with_bump_for_HD106906b,
 )
+from potluck.temperature.protocols import TemperatureModelConstructor
 from potluck.xarray_serialization import AttrsType
 
 bundled_cloud_opacity_catalog_filepath: Path = (
@@ -93,6 +96,31 @@ def resolve_cloud_opacity_catalog(configured_filepath: str) -> Path:
     return cloud_opacity_catalog_filepath
 
 
+# TODO: docstring
+def build_temperature_profile_from_model_inputs(
+    model_inputs: ModelInputs,
+    pressure_profile: DatasetWithDimensions[" pressure"],
+) -> DataArrayWithDimensions[" pressure"]:
+    temperature_model_constructor: TemperatureModelConstructor = (
+        partial(
+            generate_piette_model_with_bump_for_HD106906b,
+            temperature_bump=model_inputs.temperature_profile.temperature_bump,
+        )
+        if model_inputs.temperature_profile.temperature_bump is not None
+        else generate_piette_model_for_HD106906b
+    )
+
+    temperature_profile: DataArrayWithDimensions[" pressure"] = (
+        slab_cloud_model_builder.build_temperature_profile(
+            temperature_model_constructor=temperature_model_constructor,
+            temperature_model_parameters=model_inputs.temperature_profile.model_parameters,
+            pressure_profile=pressure_profile,
+        )
+    )
+
+    return temperature_profile
+
+
 def build_model_from_inputs(
     model_inputs: ModelInputs,
     case_directory: Path,
@@ -124,11 +152,7 @@ def build_model_from_inputs(
     )
 
     temperature_profile: DataArrayWithDimensions[" pressure"] = (
-        model_builder.build_temperature_profile(
-            temperature_model_constructor=generate_piette_model_for_HD106906b,
-            temperature_model_parameters=model_inputs.temperature_profile.model_parameters,
-            pressure_profile=pressure_profile,
-        )
+        build_temperature_profile_from_model_inputs(model_inputs, pressure_profile)
     )
 
     gas_chemistry: DatasetWithDimensions[" pressure"] = (

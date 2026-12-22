@@ -46,36 +46,17 @@ from potluck.retrieval.case_specification import (
     load_case_specification,
 )
 from potluck.retrieval.parameters import ParameterSpecification
-from potluck.temperature.models import (
-    create_free_temperature_nodes_from_samples,
-    create_monotonic_temperature_nodes_from_HD106906b_samples,
+from potluck.retrieval.postprocessing import (
+    TEMPERATURE_SAMPLE_PARAMETER_NAMES,
+    convert_temperature_parameters_to_nodes,
 )
 
-# Plots the minimum chi-squared of a case (written by
-# potluck.retrieval.minimize_chi_squared_for_case) in the layout of the merged figure:
-# the parameters and their standard errors as a table, the model against the data, the
-# residuals, and the T-P profiles of draws from the Gaussian of the chosen covariance.
-#   python -m potluck.plotting.plot_chi_squared_minimum CASE_DIRECTORY \
-#       [--covariance-variant scaled_with_uniform_priors]
-
-TEMPERATURE_SAMPLE_PARAMETER_NAMES: Final[tuple[str, ...]] = (
-    "photospheric_temperature_3bar",
-    "scaled_temperature_1bar",
-    "scaled_temperature_0p1bar",
-    "scaled_temperature_0p01bar",
-    "scaled_temperature_0p001bar",
-    "scaled_temperature_0p0001bar",
-    "scaled_temperature_10bar",
-    "scaled_temperature_30bar",
-    "scaled_temperature_100bar",
-)
 DERIVED_QUANTITY_LABELS: Final[dict[str, str]] = {
     "effective_temperature_in_K": "Teff (K)",
     "C_to_O_ratio": "C/O",
     "metallicity": "[M/H]",
 }
-# A standard error this large a fraction of the prior range means the data add little
-# to the prior; a uniform prior alone gives range / sqrt(12), about 0.29 of it.
+
 PRIOR_DOMINATED_FRACTION_OF_RANGE: Final[float] = 0.2
 MINIMUM_NUMBER_OF_ACCEPTED_DRAWS: Final[int] = 200
 
@@ -164,49 +145,6 @@ def draw_temperature_parameters_from_covariance(
     }
 
     return accepted_draws_by_parameter
-
-
-# TODO: docstring
-def convert_temperature_parameters_to_nodes(
-    temperature_parameters_by_name: dict[str, Float[np.ndarray, "*shape"]],
-    case_specification: CaseSpecification,
-    lower_temperature_bound: float,
-    upper_temperature_bound: float,
-) -> DatasetWithDimensions["*shape"]:
-    temperature_model_name: str = case_specification.atmosphere.temperature_model_name
-    temperature_parameters: list[Float[np.ndarray, "*shape"]] = [
-        temperature_parameters_by_name[parameter_name]
-        for parameter_name in TEMPERATURE_SAMPLE_PARAMETER_NAMES
-    ]
-
-    temperature_nodes: Float[np.ndarray, "node ..."] = (
-        create_free_temperature_nodes_from_samples(
-            *temperature_parameters,
-            lower_temperature_bound,
-            upper_temperature_bound,
-            case_specification.atmosphere.maximum_temperature_node_step,
-        )
-        if temperature_model_name == "free"
-        else create_monotonic_temperature_nodes_from_HD106906b_samples(
-            *temperature_parameters,
-            lower_temperature_bound,
-            upper_temperature_bound,
-        )
-    )
-
-    sample_dimensions: tuple[str, ...] = (
-        ("sample",) if temperature_nodes.ndim > 1 else ()
-    )
-    temperature_nodes_by_name: DatasetWithDimensions["*shape"] = xr.Dataset(
-        {
-            node_name: (sample_dimensions, node_temperatures)
-            for node_name, node_temperatures in zip(
-                CASE_TEMPERATURE_PROFILE_NODES.temperature_names, temperature_nodes
-            )
-        }
-    )
-
-    return temperature_nodes_by_name
 
 
 # TODO: docstring
