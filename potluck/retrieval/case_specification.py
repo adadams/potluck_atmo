@@ -57,6 +57,9 @@ class PriorSpecification(msgspec.Struct, kw_only=True):
         default_factory=dict
     )
     fixed_values: dict[str, float] = msgspec.field(default_factory=dict)
+    parameter_bounds: dict[str, tuple[float, float]] = msgspec.field(
+        default_factory=dict
+    )
 
 
 class RadiativeTransferSpecification(msgspec.Struct, kw_only=True):

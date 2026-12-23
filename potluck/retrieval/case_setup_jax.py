@@ -558,6 +558,28 @@ def build_parameter_specifications(
         + flux_calibration_specifications
     )
 
+    parameter_bounds: dict[str, tuple[float, float]] = (
+        case_specification.priors.parameter_bounds
+    )
+    unknown_bounded_parameter_names: set[str] = set(parameter_bounds) - {
+        parameter_specification.name
+        for parameter_specification in all_parameter_specifications
+    }
+    if unknown_bounded_parameter_names:
+        raise ValueError(
+            f"The parameter_bounds name {sorted(unknown_bounded_parameter_names)}, "
+            "which are not parameters of this case."
+        )
+
+    atmospheric_parameter_specifications: list[ParameterSpecification] = [
+        bound_parameter_specification(parameter_specification, parameter_bounds)
+        for parameter_specification in atmospheric_parameter_specifications
+    ]
+    all_parameter_specifications: list[ParameterSpecification] = [
+        bound_parameter_specification(parameter_specification, parameter_bounds)
+        for parameter_specification in all_parameter_specifications
+    ]
+
     fixed_values: dict[str, float] = case_specification.priors.fixed_values
     unknown_fixed_parameter_names: set[str] = set(fixed_values) - {
         parameter_specification.name
@@ -579,6 +601,36 @@ def build_parameter_specifications(
     ]
 
     return atmospheric_parameter_specifications, all_parameter_specifications
+
+
+# TODO: docstring (no description yet).
+def bound_parameter_specification(
+    parameter_specification: ParameterSpecification,
+    parameter_bounds: Mapping[str, tuple[float, float]],
+) -> ParameterSpecification:
+    if parameter_specification.name not in parameter_bounds:
+        return parameter_specification
+
+    lower_bound, upper_bound = parameter_bounds[parameter_specification.name]
+    if not lower_bound < upper_bound:
+        raise ValueError(
+            f"The parameter_bounds of {parameter_specification.name!r} must have its "
+            f"lower bound below its upper bound, not {lower_bound} and {upper_bound}."
+        )
+    if not lower_bound <= parameter_specification.initial_value <= upper_bound:
+        raise ValueError(
+            f"The initial value {parameter_specification.initial_value} of "
+            f"{parameter_specification.name!r} is outside its parameter_bounds "
+            f"({lower_bound}, {upper_bound}); set it in initial_values."
+        )
+
+    bounded_parameter_specification: ParameterSpecification = replace(
+        parameter_specification,
+        lower_bound=lower_bound,
+        upper_bound=upper_bound,
+    )
+
+    return bounded_parameter_specification
 
 
 def fix_parameter_specification(
