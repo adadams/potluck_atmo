@@ -7,8 +7,8 @@ import numpy as np
 import xarray as xr
 from jaxtyping import Float, Int
 
-from potluck.basic_types import DatasetWithDimensions
-from potluck.temperature.models import (
+from potluck.common.basic_types import DatasetWithDimensions
+from potluck.physics.temperature.models import (
     general_piette_function,
     superimpose_gaussian_temperature_bump,
 )

@@ -9,7 +9,7 @@ import numpy as np
 import xarray as xr
 from jaxtyping import Bool, Float, Int
 
-from potluck.basic_types import DataArrayWithDimensions
+from potluck.common.basic_types import DataArrayWithDimensions
 
 # pyROX writes cross-sections as log10(xsec) [m^2], and uses this value for "no
 # opacity" in its temporary files.

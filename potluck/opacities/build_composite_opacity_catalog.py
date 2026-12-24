@@ -10,9 +10,9 @@ import xarray as xr
 from jaxtyping import Float
 from scipy.optimize import brentq
 
-from potluck.basic_types import DatasetWithDimensions
-from potluck.constants_and_conversions import MICRONS_TO_CM, hc_over_k
-from potluck.spectrum.convolve import FWHM_PER_STANDARD_DEVIATION
+from potluck.common.basic_types import DatasetWithDimensions
+from potluck.common.constants_and_conversions import MICRONS_TO_CM, hc_over_k
+from potluck.forward_model.spectrum.convolve import FWHM_PER_STANDARD_DEVIATION
 
 SECOND_RADIATION_CONSTANT_IN_MICRON_K: Final[float] = hc_over_k / MICRONS_TO_CM
 

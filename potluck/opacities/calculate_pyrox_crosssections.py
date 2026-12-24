@@ -9,7 +9,7 @@ from jaxtyping import Float
 from pyROX import cross_sections, utils
 from pyROX.utils import Broaden_Gharib_Nezhad_ea_2021
 
-from potluck.retrieval.machine_specification import (
+from potluck.inference.retrieval.machine_specification import (
     MachineSpecification,
     load_machine_specification,
 )

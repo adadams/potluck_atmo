@@ -9,7 +9,6 @@ import xarray as xr
 from jax import Array
 from jax import numpy as jnp
 from jaxtyping import Float
-
 from potluck.basic_types import (
     DataArrayWithDimensions,
     DatasetWithDimensions,
@@ -35,7 +34,6 @@ from potluck.material.two_stream import (
     compile_composite_two_stream_parameters_with_gas_power_law_and_grey_clouds_with_wavelength_dependent_scattering,
 )
 from potluck.material.types import TwoStreamParameters
-from potluck.opacities.compile_crosssection_data import curate_gas_crosssection_catalog
 from potluck.radiative_transfer.calculate_RT_jax import EmissionSolverName
 from potluck.radiative_transfer.RT_exact_emission import exact_emission_flux
 from potluck.radiative_transfer.RT_in_transmission import (
@@ -60,6 +58,8 @@ from potluck.vertical.compile_vertical_structure import (
     compile_vertical_structure_for_forward_model,
 )
 from potluck.xarray_functional_wrappers import XarrayOutputs
+
+from potluck.opacities.compile_crosssection_data import curate_gas_crosssection_catalog
 
 current_directory: Path = Path(__file__).parent
 
@@ -394,7 +394,7 @@ def compile_custom_model_metrics(
     emission_flux: DataArrayWithDimensions[" wavelength"],
 ) -> dict[str, float]:
 
-    # TODO: check comment. here we'll pull the C/O ratio, metallicity, and effective temperature
+    # here we'll pull the C/O ratio, metallicity, and effective temperature
     atmospheric_structure_by_layer: xr.DataTree = forward_model_inputs[
         "atmospheric_structure_by_layer"
     ]
@@ -403,7 +403,7 @@ def compile_custom_model_metrics(
         "gas_number_densities"
     ]
 
-    # TODO: check comment. C/O ratio and metallicity are stored as attributes on the gas number densities dataset
+    # C/O ratio and metallicity are stored as attributes on the gas number densities dataset
     C_to_O_ratio: NonnegativeValue = gas_number_densities_by_layer.attrs["c_to_o"]
     metallicity: float = gas_number_densities_by_layer.attrs["metallicity"]
 

@@ -5,7 +5,7 @@ import matplotlib.pyplot as plt
 import xarray as xr
 from matplotlib.ticker import MultipleLocator
 
-from potluck.basic_types import DataArrayWithDimensions, DatasetWithDimensions
+from potluck.common.basic_types import DataArrayWithDimensions, DatasetWithDimensions
 
 
 # TODO: docstring

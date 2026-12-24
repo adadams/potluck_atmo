@@ -11,14 +11,13 @@ from jaxtyping import Float
 
 sys.path.append(str(Path(__file__).parents[2]))
 
-from potluck.basic_types import DataArrayWithDimensions, DatasetWithDimensions
-from potluck.material.gases.sanity_checks import check_if_all_headers_match
-from potluck.spectrum.wavelength import (
+from potluck.common.basic_types import DataArrayWithDimensions, DatasetWithDimensions
+from potluck.common.package_paths import GAS_PROPERTIES_FILEPATH
+from potluck.forward_model.spectrum.wavelength import (
     get_number_of_wavelengths,
     get_wavelengths_from_number_of_elements_and_resolution,
 )
-
-potluck_directory: Path = Path(__file__).parents[1]
+from potluck.physics.material.gases.sanity_checks import check_if_all_headers_match
 
 
 class CrossSectionTableHeader(msgspec.Struct):
@@ -48,9 +47,7 @@ class MolecularCrossSectionMetadata(msgspec.Struct):
     units: str = "cm^2"
 
 
-molecular_metadata_filepath: Path = (
-    potluck_directory / "material" / "gases" / "reference_data" / "gas_properties.toml"
-)
+molecular_metadata_filepath: Path = GAS_PROPERTIES_FILEPATH
 
 molecular_metadata: dict[str, MolecularCrossSectionMetadata] = {
     species: MolecularCrossSectionMetadata(**molecular_original_metadata)
@@ -96,10 +93,13 @@ def load_crosssections_into_array(
 
     def load_array(
         filepath,
-        loadtxt_kwargs=dict(skiprows=1),
+        loadtxt_kwargs=None,
         minimum_value: float = minimum_value,
         maximum_value: float = maximum_value,
     ):
+        if loadtxt_kwargs is None:
+            loadtxt_kwargs = {"skiprows": 1}
+
         original_array = np.loadtxt(filepath, **loadtxt_kwargs)
         print(f"{filepath=}, {original_array.shape=}")
 
@@ -107,7 +107,7 @@ def load_crosssections_into_array(
             number_of_pressure_layers,
             number_of_temperatures,
             number_of_spectral_elements,
-        )  # TODO: check comment. P T W is the ORIGINAL
+        )  # P T W is the ORIGINAL
 
     return {
         species: load_array(filepath)

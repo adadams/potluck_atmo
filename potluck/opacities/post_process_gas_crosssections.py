@@ -5,15 +5,15 @@ import xarray as xr
 
 sys.path.append(str(Path(__file__).parents[2]))
 
-from potluck.basic_types import (
+from potluck.common.basic_types import (
     DataArrayWithDimensions,
     DatasetWithDimensions,
     NormalizedValue,
 )
-from potluck.material.scattering.rayleigh import (
+from potluck.common.xarray_functional_wrappers import convert_units
+from potluck.physics.material.scattering.rayleigh import (
     calculate_H2_rayleigh_scattering_crosssections_in_cm2,
 )
-from potluck.xarray_functional_wrappers import convert_units
 
 current_directory: Path = Path(__file__).parent
 
@@ -52,10 +52,6 @@ if __name__ == "__main__":
             crosssection_wavelengths_in_angstroms
         )
     )
-    # test_slice: slice = slice(1.0, 2.0)
-    # TODO: check comment. print(
-    #    f"{(H2_rayleigh_scattering_crosssections.sel(wavelength=test_slice) / gas_crosssection_dataset.h2only.sel(wavelength=test_slice)).median()=}"
-    # )
 
     H2_crosssections_with_rayleigh_scattering: DataArrayWithDimensions[
         "pressure temperature wavelength"

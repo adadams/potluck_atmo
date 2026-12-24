@@ -10,9 +10,27 @@ import xarray as xr
 from jaxtyping import Bool, Float
 from matplotlib.gridspec import GridSpec
 
-from potluck.basic_types import DataArrayWithDimensions, DatasetWithDimensions
-from potluck.model_builders.build_model_with_uniform_chemistry_jax import (
+from potluck.common.basic_types import DataArrayWithDimensions, DatasetWithDimensions
+from potluck.forward_model.model_builders.build_model_with_uniform_chemistry_jax import (
     TEMPERATURE_BUMP_PARAMETER_NAMES,
+)
+from potluck.inference.retrieval.case_reference_model import (
+    find_model_inputs_filepath,
+    load_model_inputs,
+)
+from potluck.inference.retrieval.case_setup_jax import (
+    CASE_TEMPERATURE_PROFILE_NODES,
+    build_parameter_specifications,
+)
+from potluck.inference.retrieval.case_specification import (
+    CASE_SPECIFICATION_FILENAME,
+    CaseSpecification,
+    load_case_specification,
+)
+from potluck.inference.retrieval.parameters import ParameterSpecification
+from potluck.inference.retrieval.postprocessing import (
+    TEMPERATURE_SAMPLE_PARAMETER_NAMES,
+    convert_temperature_parameters_to_nodes,
 )
 from potluck.plotting.merged_figure import (
     MergedFigureConfig,
@@ -31,24 +49,6 @@ from potluck.plotting.plot_case_results import (
     calculate_cloud_spans_in_log10_bar,
     convert_pressure_profile_inputs_to_log10_pressures_in_bar,
     load_case_plotting_specification,
-)
-from potluck.retrieval.case_reference_model import (
-    find_model_inputs_filepath,
-    load_model_inputs,
-)
-from potluck.retrieval.case_setup_jax import (
-    CASE_TEMPERATURE_PROFILE_NODES,
-    build_parameter_specifications,
-)
-from potluck.retrieval.case_specification import (
-    CASE_SPECIFICATION_FILENAME,
-    CaseSpecification,
-    load_case_specification,
-)
-from potluck.retrieval.parameters import ParameterSpecification
-from potluck.retrieval.postprocessing import (
-    TEMPERATURE_SAMPLE_PARAMETER_NAMES,
-    convert_temperature_parameters_to_nodes,
 )
 
 DERIVED_QUANTITY_LABELS: Final[dict[str, str]] = {

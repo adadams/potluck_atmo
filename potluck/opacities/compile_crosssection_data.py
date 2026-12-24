@@ -2,7 +2,7 @@ from time import time
 
 import xarray as xr
 
-from potluck.basic_types import DataArrayWithDimensions, DatasetWithDimensions
+from potluck.common.basic_types import DataArrayWithDimensions, DatasetWithDimensions
 
 
 def curate_gas_crosssection_catalog(
@@ -11,7 +11,7 @@ def curate_gas_crosssection_catalog(
     pressures_by_layer: DataArrayWithDimensions[" pressure"],
     species_present_in_model: list[str],
 ) -> DatasetWithDimensions["wavelength pressure"]:
-    # TODO: check comment. a "trick" to make sure the species are in the same order
+    # a "trick" to make sure the species are in the same order
     crosssection_catalog_with_model_species: DatasetWithDimensions[
         "pressure temperature wavelength"
     ] = crosssection_catalog.get(species_present_in_model)
@@ -45,7 +45,7 @@ def compile_crosssection_data_for_forward_model(
 def curate_cloud_crosssection_catalog(
     crosssection_catalog: xr.DataTree, species_present_in_model: list[str]
 ) -> xr.DataTree:
-    # TODO: check comment. a "trick" to make sure the species are in the same order
+    # a "trick" to make sure the species are in the same order
     crosssection_catalog_with_model_species: xr.DataTree = crosssection_catalog.filter(
         lambda species: species.name in species_present_in_model
     )

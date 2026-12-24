@@ -68,7 +68,6 @@ potluck/radiative_transfer/RT_Toon1989_jax_newidea.py
 
 # Clean-up 2026-10: archived vestigial files and local regression outputs.
 archive/
-scripts/regression_snapshots/
 potluck.egg-info/
 
 # Sphinx build output
@@ -77,9 +76,9 @@ docs/sphinx/_build/
 # Local notes on the clean-up, style, function descriptions and comparisons (not committed).
 notes/
 
-# Local verification tools, kept out of commits.
-scripts/regression_snapshot.py
-scripts/check_shape_annotations.py
+# Local maintenance and verification tools (regression snapshots, shape checks,
+# one-off migrations), kept out of commits.
+scripts/
 
 # Notes for our own use, not public.
 AGENTS.md
@@ -93,4 +92,3 @@ user/RISOTTO*
 docs/examples/HD106906b_*
 
 user/machines.toml
-scripts/migrate_case_specifications_2026-12-02.py

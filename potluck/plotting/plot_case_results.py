@@ -9,16 +9,26 @@ import xarray as xr
 from jaxtyping import Float
 from matplotlib.colors import to_hex
 
-from potluck.basic_types import DataArrayWithDimensions, DatasetWithDimensions
-from potluck.material.clouds.cloud_metrics import (
-    convert_cloud_remaining_fraction_to_thickness,
-)
-from potluck.model_builders.build_model_with_uniform_chemistry_jax import (
+from potluck.common.basic_types import DataArrayWithDimensions, DatasetWithDimensions
+from potluck.forward_model.model_builders.build_model_with_uniform_chemistry_jax import (
     TEMPERATURE_BUMP_PARAMETER_NAMES,
 )
-from potluck.model_builders.build_model_with_uniform_chemistry_with_material_slab_clouds import (
+from potluck.forward_model.model_builders.build_model_with_uniform_chemistry_with_material_slab_clouds import (
     EvenlyLogSpacedPressureProfileInputs,
     ureg,
+)
+from potluck.inference.retrieval.case_reference_model import (
+    find_model_inputs_filepath,
+    load_model_inputs,
+)
+from potluck.inference.retrieval.case_setup_jax import CASE_TEMPERATURE_PROFILE_NODES
+from potluck.inference.retrieval.case_specification import (
+    CASE_SPECIFICATION_FILENAME,
+    CaseSpecification,
+    load_case_specification,
+)
+from potluck.physics.material.clouds.cloud_metrics import (
+    convert_cloud_remaining_fraction_to_thickness,
 )
 from potluck.plotting.merged_figure import (
     ContributionSpeciesConfig,
@@ -34,16 +44,6 @@ from potluck.plotting.model_versus_data import (
 from potluck.plotting.temperature_profiles import (
     calculate_temperature_profile_percentiles,
     plot_temperature_profile_ranges,
-)
-from potluck.retrieval.case_reference_model import (
-    find_model_inputs_filepath,
-    load_model_inputs,
-)
-from potluck.retrieval.case_setup_jax import CASE_TEMPERATURE_PROFILE_NODES
-from potluck.retrieval.case_specification import (
-    CASE_SPECIFICATION_FILENAME,
-    CaseSpecification,
-    load_case_specification,
 )
 
 PLOTTING_STYLE_FILEPATH: Final[Path] = Path(__file__).parent / "arthur.mplstyle"

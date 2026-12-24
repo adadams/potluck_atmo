@@ -1,5 +1,5 @@
-# An example case specification, read by potluck.retrieval.generate_case_directory:
-#   python -m potluck.retrieval.generate_case_directory example_case_specification.toml \
+# An example case specification, read by potluck.inference.retrieval.generate_case_directory:
+#   python -m potluck.inference.retrieval.generate_case_directory example_case_specification.toml \
 #       --output-directory <directory> --data-directory <directory of the data file> \
 #       --machines-file <your machines file> --machine <machine name>
 # A file of defaults shared by several cases can be named with defaults_filepath.

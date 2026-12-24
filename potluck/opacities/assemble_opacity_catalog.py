@@ -9,9 +9,12 @@ import numpy as np
 import xarray as xr
 from jaxtyping import Float
 
-from potluck.basic_types import DataArrayWithDimensions, DatasetWithDimensions
-from potluck.constants_and_conversions import BAR_TO_BARYE, BOLTZMANN_CONSTANT_IN_CGS
-from potluck.material.absorbing.collision_induced_absorption_jax import (
+from potluck.common.basic_types import DataArrayWithDimensions, DatasetWithDimensions
+from potluck.common.constants_and_conversions import (
+    BAR_TO_BARYE,
+    BOLTZMANN_CONSTANT_IN_CGS,
+)
+from potluck.physics.material.absorbing.collision_induced_absorption_jax import (
     H2CollisionInducedAbsorptionTables,
     interpolate_binary_absorption_coefficients_to_layers,
     load_H2_collision_induced_absorption_tables,

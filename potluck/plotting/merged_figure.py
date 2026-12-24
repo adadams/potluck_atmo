@@ -11,7 +11,7 @@ from matplotlib.gridspec import GridSpec
 from matplotlib.ticker import MultipleLocator
 from matplotlib.typing import ColorType
 
-from potluck.basic_types import DataArrayWithDimensions, DatasetWithDimensions
+from potluck.common.basic_types import DataArrayWithDimensions, DatasetWithDimensions
 from potluck.plotting.temperature_profiles import (
     calculate_temperature_profile_percentiles,
 )
