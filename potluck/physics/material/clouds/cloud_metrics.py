@@ -1,5 +1,4 @@
 from pathlib import Path
-from time import time
 from typing import Final
 
 import jax
@@ -10,15 +9,12 @@ from jax import numpy as jnp
 from jaxtyping import Float
 
 from potluck.common.basic_types import (
-    DataArrayWithDimensions,
-    DatasetWithDimensions,
     LogMixingRatioValue,
     NonnegativeValue,
     NormalizedValue,
     PressureDimension,
     WavelengthDimension,
 )
-from potluck.common.package_paths import CLOUD_REFERENCE_DATA_DIRECTORY
 from potluck.common.xarray_functional_wrappers import (
     Dimensionalize,
     set_result_name_and_units,
@@ -26,10 +22,6 @@ from potluck.common.xarray_functional_wrappers import (
 from potluck.physics.material.clouds.cloud_metrics_jax import (
     DEFAULT_SLAB_EDGE_WIDTH_IN_DEX,
     calculate_sharp_layer_boundary_smoothing,
-)
-from potluck.physics.material.mixing_ratios import (
-    calculate_uniform_mixing_ratios_in_slab_multi_layer,
-    calculate_uniform_mixing_ratios_in_slab_single_layer,
 )
 
 jax.config.update("jax_enable_x64", True)
@@ -505,9 +497,9 @@ def compute_cloud_log_normal_particle_distribution_opacities(
 
     """
 
-    # The width is the natural log of the geometric standard deviation, ln(sigma_g), as
-    # in petitRADTRANS, although potluck names the parameter
-    # log10_particle_distribution_standard_deviation. Todo to fix the name.
+    # The width is the natural log of the geometric standard deviation as
+    # in petitRADTRANS, although potluck currently calls the parameter
+    # log10_particle_distribution_standard_deviation. Oops! Todo to fix the name.
     # One cloud species per call, so the third axis (the clouds axis of the
     # petitRADTRANS original) has length 1.
     diff: Float[Array, "particle_radius 1 1"] = jnp.log(
@@ -549,7 +541,6 @@ def compute_cloud_log_normal_particle_distribution_opacities(
         :, None, None, None
     ]
 
-    # Sum over the particle radii (axis 0) and the length-1 clouds axis (axis 2).
     cloud_absorption_opacities: Float[Array, "layer cloud_wavelength"] = jnp.sum(
         integrand_absorption * widths, axis=(0, 2)
     )
@@ -564,173 +555,4 @@ def compute_cloud_log_normal_particle_distribution_opacities(
         cloud_forward_scattering_opacities,
         cloud_backward_scattering_opacities,
         cloud_absorption_opacities,
-    )
-
-
-if __name__ == "__main__":
-    test_forward_model_datatree_filepath: Path = (
-        current_directory / "Ross458c_no_clouds_retrieved_forward_model_structure.nc"
-    )
-
-    test_forward_model_datatree: xr.DataTree = xr.open_datatree(
-        test_forward_model_datatree_filepath
-    )
-
-    clouds_directory: Path = CLOUD_REFERENCE_DATA_DIRECTORY
-    crystalline_Na2S_filepath: Path = clouds_directory / "cloud_reference_data.nc"
-
-    cloud_datatree: xr.DataTree = xr.open_datatree(crystalline_Na2S_filepath)
-    cloud_dataset: DatasetWithDimensions["particle_radius wavelength"] = cloud_datatree[
-        "crystalline_Na2S_Mie"
-    ].to_dataset()
-
-    test_forward_model_gas_number_densities: DataArrayWithDimensions[
-        "species pressure"
-    ] = (
-        test_forward_model_datatree["atmospheric_structure_by_layer"][
-            "gas_number_densities"
-        ]
-        .to_dataset()
-        .to_dataarray(dim="species")
-    )
-
-    pressures_by_layer: DataArrayWithDimensions[" pressure"] = (
-        test_forward_model_datatree["atmospheric_structure_by_layer"][
-            "vertical_structure"
-        ].pressures_by_layer
-    )
-
-    log10_pressures_by_layer: DataArrayWithDimensions[" pressure"] = (
-        test_forward_model_datatree["atmospheric_structure_by_layer"][
-            "vertical_structure"
-        ].log_pressures_by_layer
-    )
-
-    log10_pressures_by_level: DataArrayWithDimensions[" pressure"] = np.log10(
-        test_forward_model_datatree["temperature_profile_by_level"].pressure
-    )
-
-    cloud_log10_mixing_ratio: float = -4.00
-    cloud_mixing_ratio: float = 10**cloud_log10_mixing_ratio
-    cloud_top_log10_pressure: float = -3.00 + 6  # barye = 3
-    cloud_base_log10_pressure: float = 0.50 + 6  # barye = 6.5
-
-    cloud_top_level_fractional_index: float = 5.3846
-    cloud_fraction_of_remaining_pressures: float = 0.63636363
-
-    number_of_pressure_layers: int = len(pressures_by_layer)
-
-    for i in range(10):
-        start_time: float = time()
-
-        test_cloud_mixing_ratio: float = cloud_mixing_ratio * (1 + 0.01 * i)
-        test_cloud_fraction_of_remaining_pressures: float = (
-            cloud_fraction_of_remaining_pressures + (0.01 * i)
-        )
-        test_cloud_top_level_fractional_index: float = (
-            cloud_top_level_fractional_index + (0.01 * i)
-        )
-
-        cloud_bottom_level_fractional_index: float = (
-            cloud_top_level_fractional_index
-            + cloud_fraction_of_remaining_pressures
-            * (number_of_pressure_layers - cloud_top_level_fractional_index)
-        )
-
-        cloud_top_index: int = int(cloud_top_level_fractional_index)
-        cloud_bottom_index: int = int(cloud_bottom_level_fractional_index)
-
-        if cloud_bottom_index == cloud_top_index:
-            test_cloud_mixing_ratio_array: Float[np.ndarray, " layer"] = (
-                calculate_uniform_mixing_ratios_in_slab_single_layer(
-                    slab_top_level_fractional_index=test_cloud_top_level_fractional_index,
-                    slab_bottom_level_fractional_index=cloud_bottom_level_fractional_index,
-                    uniform_mixing_ratio=test_cloud_mixing_ratio,
-                    number_of_pressure_layers=number_of_pressure_layers,
-                )
-            )
-
-        else:
-            test_cloud_mixing_ratio_array: Float[np.ndarray, " layer"] = (
-                calculate_uniform_mixing_ratios_in_slab_multi_layer(
-                    slab_top_level_fractional_index=test_cloud_top_level_fractional_index,
-                    slab_top_level_index=cloud_top_index,
-                    slab_bottom_level_fractional_index=cloud_bottom_level_fractional_index,
-                    slab_bottom_level_index=cloud_bottom_index,
-                    uniform_mixing_ratio=test_cloud_mixing_ratio,
-                    number_of_pressure_layers=number_of_pressure_layers,
-                )
-            )
-
-        test_cloud_mixing_ratios_by_layer: DataArrayWithDimensions[" pressure"] = (
-            xr.DataArray(
-                test_cloud_mixing_ratio_array,
-                dims=log10_pressures_by_layer.dims,
-                coords=log10_pressures_by_layer.coords,
-            )
-        )
-
-        test_cloud_number_density: DataArrayWithDimensions[" pressure"] = (
-            test_cloud_mixing_ratios_by_layer / (1 - test_cloud_mixing_ratios_by_layer)
-        ) * test_forward_model_gas_number_densities.sum("species")
-
-        lognormal_start_time: float = time()
-        (
-            cloud_forward_scattering_opacities,
-            cloud_backward_scattering_opacities,
-            cloud_absorption_opacities,
-        ) = compute_cloud_log_normal_particle_distribution_opacities(
-            cloud_particle_number_densities=test_cloud_number_density.to_numpy(),
-            cloud_particles_mean_radii=1e-5,  # [cm]
-            log_cloud_particles_distribution_std=0.5 + 0.01 * i,
-            cloud_particles_radii_bin_widths=cloud_dataset.particle_radius_bin_widths.to_numpy(),
-            cloud_particles_radii=cloud_dataset.particle_radius.to_numpy(),
-            clouds_absorption_opacities=cloud_dataset.cloud_absorption_opacities.to_numpy(),
-            clouds_scattering_opacities=cloud_dataset.cloud_scattering_opacities.to_numpy(),
-            clouds_particles_asymmetry_parameters=cloud_dataset.cloud_scattering_asymmetry_parameters.to_numpy(),
-        )
-        end_time: float = time()
-        print(
-            f"Time to compute cloud opacities overall: {end_time - start_time}, "
-            f"time_just_for_lognormal: {end_time - lognormal_start_time}"
-        )
-
-    print(f"{cloud_absorption_opacities=}")
-    print(f"{cloud_forward_scattering_opacities=}")
-    print(f"{cloud_backward_scattering_opacities=}")
-
-    cloud_absorption_opacity_dataarray: DataArrayWithDimensions[
-        "pressure wavelength"
-    ] = xr.DataArray(
-        cloud_absorption_opacities,
-        dims=("pressure", "wavelength"),
-        coords={"pressure": pressures_by_layer, "wavelength": cloud_dataset.wavelength},
-    )
-
-    cloud_absorption_opacity_dataarray.to_netcdf(
-        current_directory / "cloud_absorption_opacities.nc"
-    )
-
-    cloud_forward_scattering_opacity_dataarray: DataArrayWithDimensions[
-        "pressure wavelength"
-    ] = xr.DataArray(
-        cloud_forward_scattering_opacities,
-        dims=("pressure", "wavelength"),
-        coords={"pressure": pressures_by_layer, "wavelength": cloud_dataset.wavelength},
-    )
-
-    cloud_forward_scattering_opacity_dataarray.to_netcdf(
-        current_directory / "cloud_forward_scattering_opacities.nc"
-    )
-
-    cloud_backward_scattering_opacity_dataarray: DataArrayWithDimensions[
-        "pressure wavelength"
-    ] = xr.DataArray(
-        cloud_backward_scattering_opacities,
-        dims=("pressure", "wavelength"),
-        coords={"pressure": pressures_by_layer, "wavelength": cloud_dataset.wavelength},
-    )
-
-    cloud_backward_scattering_opacity_dataarray.to_netcdf(
-        current_directory / "cloud_backward_scattering_opacities.nc"
     )

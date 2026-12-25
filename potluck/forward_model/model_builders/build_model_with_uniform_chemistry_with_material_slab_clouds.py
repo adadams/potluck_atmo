@@ -22,7 +22,6 @@ from potluck.common.basic_types import (
 from potluck.common.constants_and_conversions import AMU_IN_GRAMS
 from potluck.common.package_paths import (
     ADDITIONAL_UNITS_FILEPATH,
-    MOLECULAR_REFERENCE_DATA_FILEPATH,
 )
 from potluck.common.xarray_functional_wrappers import (
     Dimensionalize,
@@ -54,6 +53,7 @@ from potluck.physics.material.clouds.cloud_metrics import (
     convert_cloud_remaining_fraction_to_thickness,
 )
 from potluck.physics.material.gases.molecular_metrics import (
+    build_molecular_reference_data,
     calculate_C_to_O_ratio_by_xarray,
     calculate_mean_molecular_weight,
     calculate_metallicity_by_xarray,
@@ -532,10 +532,8 @@ def compile_vertical_structure_with_clouds(
         dask="parallelized",
     )
 
-    molecular_reference_dataset_filepath: Path = MOLECULAR_REFERENCE_DATA_FILEPATH
-
-    molecular_reference_dataset: DatasetWithDimensions["element molecular_species"] = (
-        xr.open_dataset(molecular_reference_dataset_filepath, engine="h5netcdf")
+    molecular_reference_dataset: DatasetWithDimensions["molecular_species element"] = (
+        build_molecular_reference_data()
     )
 
     metallicity: float = calculate_metallicity_by_xarray(

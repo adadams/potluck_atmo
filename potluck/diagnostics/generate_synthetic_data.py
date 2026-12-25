@@ -1,5 +1,4 @@
 import argparse
-import csv
 from pathlib import Path
 from typing import Final
 
@@ -21,24 +20,12 @@ from potluck.inference.retrieval.case_specification import (
     load_case_specification,
 )
 
-# Makes synthetic data sets from a forward model: the model, put through each point's
-# line-spread function and bin, plus Gaussian noise. The points come either from a data
-# file that carries line-spread functions and bins (its quoted uncertainties set the
-# noise), or from spectral groups laid out at a resolving power and sampling (a signal-
-# to-noise per point sets the noise). The model is the raw emission spectrum, with no
-# flux calibration, as the truth of a self-retrieval should be. Each seed gives one
-# file in potluck's data layout, which can replace the data file of a case, with the
-# noise-free model kept as noiseless_emission_flux; POSEIDON input files can be written
-# alongside. The gas opacity catalog must hold full resolution across every point's
-# line-spread window.
+# Makes synthetic data sets from a forward model, assuming Gaussian noise draws from the quoted uncertainties.
+# The points come either from a data file or from spectral groups laid out at a resolving power, wavelength bin, and
+# a signal-to-noise ratio. Run with, for example:
 #   python -m potluck.diagnostics.generate_synthetic_data SPECIFICATION.toml
 
 FLUX_UNITS: Final[str] = "erg s^-1 cm^-2 cm^-1"
-POSEIDON_CSV_COLUMN_NAMES: Final[list[str]] = [
-    "wl_microns",
-    "fl_ergscm3",
-    "err_ergscm3",
-]
 
 
 class CaseModelInputs(msgspec.Struct, kw_only=True):
@@ -71,7 +58,6 @@ class GaussianNoiseInputs(msgspec.Struct, kw_only=True):
 class SyntheticDataOutputInputs(msgspec.Struct, kw_only=True):
     directory: str
     label: str
-    write_POSEIDON_CSVs: bool = False
 
 
 class SyntheticDataSpecification(msgspec.Struct, kw_only=True):
@@ -288,64 +274,9 @@ def add_gaussian_noise(
 
 
 # TODO: docstring (no description yet).
-def write_POSEIDON_CSV(
-    CSV_filepath: Path,
-    wavelengths_in_microns: Float[np.ndarray, " wavelength"],
-    fluxes_in_cgs: Float[np.ndarray, " wavelength"],
-    flux_uncertainties_in_cgs: Float[np.ndarray, " wavelength"],
-) -> None:
-    with open(CSV_filepath, "w", newline="") as CSV_file:
-        writer = csv.writer(CSV_file)
-        writer.writerow(POSEIDON_CSV_COLUMN_NAMES)
-        writer.writerows(
-            [f"{wavelength:.8e}", f"{flux:.8e}", f"{flux_uncertainty:.8e}"]
-            for wavelength, flux, flux_uncertainty in zip(
-                wavelengths_in_microns, fluxes_in_cgs, flux_uncertainties_in_cgs
-            )
-        )
-
-
-# TODO: docstring (no description yet).
-def write_synthetic_data_POSEIDON_CSVs(
-    synthetic_data: xr.Dataset, CSV_directory: Path, CSV_label: str
-) -> None:
-    CSV_directory.mkdir(parents=True, exist_ok=True)
-
-    spectral_groups: list[str] = list(
-        dict.fromkeys(synthetic_data.spectral_group.values.astype(str))
-    )
-    selections: list[tuple[str, xr.Dataset]] = [(CSV_label, synthetic_data)] + [
-        (
-            f"{CSV_label}_{spectral_group}",
-            synthetic_data.where(
-                synthetic_data.spectral_group == spectral_group, drop=True
-            ),
-        )
-        for spectral_group in spectral_groups
-    ]
-
-    for file_label, selection in selections:
-        wavelengths_in_microns: Float[np.ndarray, " wavelength"] = (
-            selection.wavelength.values
-        )
-        write_POSEIDON_CSV(
-            CSV_directory / f"{file_label}_data.csv",
-            wavelengths_in_microns,
-            selection.emission_flux.values,
-            selection.emission_flux_uncertainty.values,
-        )
-        write_POSEIDON_CSV(
-            CSV_directory / f"{file_label}_model.csv",
-            wavelengths_in_microns,
-            selection.noiseless_emission_flux.values,
-            np.zeros_like(wavelengths_in_microns),
-        )
-
-
-# TODO: docstring (no description yet).
 def generate_synthetic_data(
     specification: SyntheticDataSpecification, specification_directory: Path
-) -> list[Path]:
+) -> dict[int, xr.Dataset]:
     output_directory: Path = resolve_specification_path(
         specification.output.directory, specification_directory
     )
@@ -399,7 +330,7 @@ def generate_synthetic_data(
             "the noise-free model divided by each group's signal-to-noise per point"
         )
 
-    synthetic_data_filepaths: list[Path] = []
+    synthetic_data_by_seed: dict[int, xr.Dataset] = {}
     for seed in specification.noise.seeds:
         synthetic_data: xr.Dataset = observation_grid.assign(
             emission_flux=observation_grid.emission_flux.copy(
@@ -419,18 +350,14 @@ def generate_synthetic_data(
             ),
         )
 
-        seed_label: str = f"{specification.output.label}_seed{seed}"
-        synthetic_data_filepath: Path = output_directory / f"{seed_label}.nc"
+        synthetic_data_filepath: Path = (
+            output_directory / f"{specification.output.label}_seed{seed}.nc"
+        )
         synthetic_data.to_netcdf(synthetic_data_filepath)
-        synthetic_data_filepaths.append(synthetic_data_filepath)
+        synthetic_data_by_seed[seed] = synthetic_data
         print(f"Wrote {synthetic_data_filepath}")
 
-        if specification.output.write_POSEIDON_CSVs:
-            write_synthetic_data_POSEIDON_CSVs(
-                synthetic_data, output_directory / "POSEIDON_spectra", seed_label
-            )
-
-    return synthetic_data_filepaths
+    return synthetic_data_by_seed
 
 
 if __name__ == "__main__":

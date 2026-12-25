@@ -65,6 +65,7 @@ ATOMS_PER_MOLECULE_BY_ELEMENT: Final[Mapping[str, Mapping[str, float]]] = {
         "12co": 1,
         "13co": 1,
         "co2": 2,
+        "so2": 2,
         "tio": 1,
         "vo": 1,
         "mgsio3": 3,
@@ -81,7 +82,7 @@ ATOMS_PER_MOLECULE_BY_ELEMENT: Final[Mapping[str, Mapping[str, float]]] = {
     "al": {"al2o3": 2},
     "si": {"si": 1, "mgsio3": 1, "mg2sio4": 1},
     "p": {"ph3": 1},
-    "s": {"h2s": 1, "na2s": 1},
+    "s": {"h2s": 1, "so2": 1, "na2s": 1},
     "cl": {},
     "k": {
         "Burrows_alk": 1 - SODIUM_FRACTION_OF_ALKALIS,

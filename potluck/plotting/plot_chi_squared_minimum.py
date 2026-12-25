@@ -11,6 +11,7 @@ from jaxtyping import Bool, Float
 from matplotlib.gridspec import GridSpec
 
 from potluck.common.basic_types import DataArrayWithDimensions, DatasetWithDimensions
+from potluck.common.package_paths import PLOTTING_STYLE_FILEPATH
 from potluck.forward_model.model_builders.build_model_with_uniform_chemistry_jax import (
     TEMPERATURE_BUMP_PARAMETER_NAMES,
 )
@@ -43,7 +44,6 @@ from potluck.plotting.model_versus_data import (
     order_spectral_groups_by_wavelength,
 )
 from potluck.plotting.plot_case_results import (
-    PLOTTING_STYLE_FILEPATH,
     CasePlottingSpecification,
     assign_spectral_group_colors,
     calculate_cloud_spans_in_log10_bar,

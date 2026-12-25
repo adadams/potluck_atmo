@@ -1,0 +1,11 @@
+# The petitRADTRANS cloud opacity tables in the bundled cloud_reference_data.nc, with the
+# paths set relative to pRT's clouds directory (--pRT-clouds-directory), e.g.
+# ~/petitRADTRANS/input_data/opacities/continuum/clouds.
+
+[cloud_species_filepaths]
+amorphous_forsterite_Mie = "Mg2SiO4(s)_amorphous/Mg2-Si-O4-NatAbund(s)_amorphous/Mg2-Si-O4-NatAbund(s)_amorphous__Mie.R39_0.1-250mu.cotable.petitRADTRANS.h5"
+amorphous_forsterite_DHS = "Mg2SiO4(s)_amorphous/Mg2-Si-O4-NatAbund(s)_amorphous/Mg2-Si-O4-NatAbund(s)_amorphous__DHS.R39_0.1-250mu.cotable.petitRADTRANS.h5"
+amorphous_enstatite_Mie = "MgSiO3(s)_amorphous/Mg-Si-O3-NatAbund(s)_amorphous/Mg-Si-O3-NatAbund(s)_amorphous__Mie.R39_0.1-250mu.cotable.petitRADTRANS.h5"
+crystalline_iron_Mie = "Fe(s)_crystalline_000/Fe-NatAbund(s)_crystalline_000/Fe-NatAbund(s)_crystalline_000__Mie.R39_0.1-250mu.cotable.petitRADTRANS.h5"
+crystalline_iron_DHS = "Fe(s)_crystalline_000/Fe-NatAbund(s)_crystalline_000/Fe-NatAbund(s)_crystalline_000__DHS.R39_0.1-250mu.cotable.petitRADTRANS.h5"
+crystalline_Na2S_Mie = "Na2S(s)_crystalline_000/Na2-S-NatAbund(s)_crystalline_000/Na2-S-NatAbund(s)_crystalline_000__Mie.R39_0.1-250mu.cotable.petitRADTRANS.h5"

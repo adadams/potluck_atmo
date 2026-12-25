@@ -118,6 +118,7 @@ OXYGEN_ATOMS_PER_MOLECULE: Final[dict[str, int]] = {
     "12co": 1,
     "13co": 1,
     "co2": 2,
+    "so2": 2,
     "tio": 1,
     "vo": 1,
     "al2o3": 3,
@@ -145,7 +146,7 @@ SILICON_ATOMS_PER_MOLECULE: Final[dict[str, int]] = {"mgsio3": 1, "mg2sio4": 1, 
 
 PHOSPHORUS_ATOMS_PER_MOLECULE: Final[dict[str, int]] = {"ph3": 1}
 
-SULFUR_ATOMS_PER_MOLECULE: Final[dict[str, int]] = {"h2s": 1, "na2s": 1}
+SULFUR_ATOMS_PER_MOLECULE: Final[dict[str, int]] = {"h2s": 1, "so2": 1, "na2s": 1}
 
 CHLORINE_ATOMS_PER_MOLECULE: Final[dict[str, int]] = {"kcl": 1}
 
@@ -208,6 +209,80 @@ ASPLUND_SOLAR_ELEMENTAL_ABUNDANCES_RELATIVE_TO_H: Final[dict[str, float]] = {
     "cr": 10 ** (5.62 - 12),
     "fe": 10 ** (7.46 - 12),
 }
+
+
+# TODO: docstring (no description yet).
+def build_molecular_reference_data() -> DatasetWithDimensions[
+    "molecular_species element"
+]:
+    molecular_species_coordinate: xr.Variable = xr.Variable(
+        dims=("molecular_species",),
+        data=list(MOLECULAR_WEIGHTS.keys()),
+        attrs={"units": "dimensionless"},
+    )
+
+    elements_coordinate: xr.Variable = xr.Variable(
+        dims=("element",),
+        data=list(ASPLUND_SOLAR_ELEMENTAL_ABUNDANCES_RELATIVE_TO_H.keys()),
+        attrs={"units": "dimensionless"},
+    )
+
+    solar_elemental_abundance_dataarray: DataArrayWithDimensions[" element"] = (
+        xr.DataArray(
+            data=list(ASPLUND_SOLAR_ELEMENTAL_ABUNDANCES_RELATIVE_TO_H.values()),
+            dims=("element",),
+            coords={"element": elements_coordinate},
+            attrs={"units": "dimensionless"},
+            name="solar_elemental_abundance_relative_to_H",
+        )
+    )
+
+    molecular_weight_dataarray: DataArrayWithDimensions[" molecular_species"] = (
+        xr.DataArray(
+            data=list(MOLECULAR_WEIGHTS.values()),
+            dims=("molecular_species",),
+            coords={"molecular_species": molecular_species_coordinate},
+            attrs={"units": "g/mol"},
+            name="molecular_weight",
+        )
+    )
+
+    atoms_per_molecule_dataarray: DataArrayWithDimensions[
+        "molecular_species element"
+    ] = xr.DataArray(
+        data=[
+            [
+                atoms_per_molecule.get(molecular_species, 0)
+                for atoms_per_molecule in ATOMS_PER_MOLECULE_BY_ELEMENT.values()
+            ]
+            for molecular_species in MOLECULAR_WEIGHTS
+        ],
+        dims=("molecular_species", "element"),
+        coords={
+            "molecular_species": molecular_species_coordinate,
+            "element": elements_coordinate,
+        },
+        attrs={"units": "dimensionless"},
+        name="atoms_per_molecule",
+    )
+
+    molecular_reference_data: DatasetWithDimensions["molecular_species element"] = (
+        xr.Dataset(
+            data_vars={
+                "solar_elemental_abundance_relative_to_H": (
+                    solar_elemental_abundance_dataarray
+                ),
+                "molecular_weight": molecular_weight_dataarray,
+                "atoms_per_molecule": atoms_per_molecule_dataarray,
+            },
+            coords={
+                "molecular_species": molecular_species_coordinate,
+                "element": elements_coordinate,
+            },
+        )
+    )
+
+    return molecular_reference_data
 
 
 class MoleculeMetrics(msgspec.Struct):

@@ -1,6 +1,7 @@
 import argparse
 import json
 import time
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Final
 
@@ -92,44 +93,22 @@ def load_starting_parameters(
     return starting_parameters
 
 
-if __name__ == "__main__":
-    argument_parser: argparse.ArgumentParser = argparse.ArgumentParser()
-    argument_parser.add_argument("case_directory", type=Path)
-    argument_parser.add_argument("--starting-parameters-filepath", type=Path)
-    argument_parser.add_argument("--output-filepath", type=Path)
-    argument_parser.add_argument(
-        "--maximum-function-evaluations", type=int, default=200
-    )
-    argument_parser.add_argument("--without-normal-priors", action="store_true")
-    argument_parser.add_argument("--jacobian-batch-size", type=int, default=1)
-    argument_parser.add_argument("--skip-optimization", action="store_true")
-    argument_parser.add_argument(
-        "--fixed-parameter-names", nargs="+", default=[], metavar="NAME"
-    )
-
-    argument_parser.add_argument(
-        "--minimum-available-memory-in-GB", type=float, default=35.0
-    )
-    arguments: argparse.Namespace = argument_parser.parse_args()
-
+# TODO: docstring (no description yet).
+def check_available_memory(minimum_available_memory_in_GB: float) -> None:
     available_memory_in_GB: float = read_available_memory_in_GB()
-    if available_memory_in_GB < arguments.minimum_available_memory_in_GB:
+
+    if available_memory_in_GB < minimum_available_memory_in_GB:
         raise ValueError(
             f"Only {available_memory_in_GB:.1f} GB of memory is available, less than "
-            f"the {arguments.minimum_available_memory_in_GB:.1f} GB asked for with "
+            f"the {minimum_available_memory_in_GB:.1f} GB asked for with "
             "--minimum-available-memory-in-GB."
         )
 
-    case_directory: Path = arguments.case_directory.resolve()
-    case_specification: CaseSpecification = load_case_specification(
-        case_directory / CASE_SPECIFICATION_FILENAME
-    )
-    jax_likelihood, save_name = build_jax_likelihood_from_case(
-        case_directory,
-        case_specification,
-        find_model_inputs_filepath(case_directory),
-    )
 
+# TODO: docstring (no description yet).
+def generate_derived_quantity_function(
+    jax_likelihood: JAXLikelihood,
+) -> Callable[[Float[Array, " parameter"]], Float[Array, " derived_quantity"]]:
     def calculate_derived_quantities(
         physical_parameters: Float[Array, " parameter"],
     ) -> Float[Array, " derived_quantity"]:
@@ -142,24 +121,63 @@ if __name__ == "__main__":
 
         return derived_quantities
 
-    starting_parameters: Float[np.ndarray, " parameter"] = (
-        load_starting_parameters(arguments.starting_parameters_filepath, jax_likelihood)
-        if arguments.starting_parameters_filepath is not None
-        else jax_likelihood.initial_values
-    )
+    return calculate_derived_quantities
 
+
+# TODO: docstring (no description yet).
+def compile_fixed_parameters(
+    jax_likelihood: JAXLikelihood,
+    starting_parameters: Float[np.ndarray, " parameter"],
+    requested_fixed_parameter_names: Sequence[str],
+) -> tuple[list[str], dict[str, float]]:
+    # Fix any error inflation parameters since the chi-squared metric
+    # doesn't account for this. We just want the optimal goodness of fit, which
+    # may never reach a reduced chi-squared statistic of 1.
     fixed_parameter_names: list[str] = [
         parameter_name
         for parameter_name in ERROR_INFLATION_PARAMETER_NAMES
         if parameter_name in jax_likelihood.names
-    ] + arguments.fixed_parameter_names
+    ] + list(requested_fixed_parameter_names)
+
     fixed_parameter_values_by_name: dict[str, float] = {
         parameter_name: float(starting_value)
         for parameter_name, starting_value in zip(
             jax_likelihood.names, starting_parameters
         )
-        if parameter_name in arguments.fixed_parameter_names
+        if parameter_name in requested_fixed_parameter_names
     }
+
+    return fixed_parameter_names, fixed_parameter_values_by_name
+
+
+# TODO: docstring (no description yet).
+def minimize_chi_squared_for_case(
+    case_directory: Path,
+    starting_parameters_filepath: Path | None = None,
+    maximum_function_evaluations: int = 200,
+    include_normal_priors: bool = True,
+    jacobian_batch_size: int = 1,
+    skip_optimization: bool = False,
+    requested_fixed_parameter_names: Sequence[str] = (),
+) -> tuple[dict, str]:
+    case_specification: CaseSpecification = load_case_specification(
+        case_directory / CASE_SPECIFICATION_FILENAME
+    )
+    jax_likelihood, save_name = build_jax_likelihood_from_case(
+        case_directory,
+        case_specification,
+        find_model_inputs_filepath(case_directory),
+    )
+
+    starting_parameters: Float[np.ndarray, " parameter"] = (
+        load_starting_parameters(starting_parameters_filepath, jax_likelihood)
+        if starting_parameters_filepath is not None
+        else jax_likelihood.initial_values
+    )
+
+    fixed_parameter_names, fixed_parameter_values_by_name = compile_fixed_parameters(
+        jax_likelihood, starting_parameters, requested_fixed_parameter_names
+    )
 
     start_time: float = time.time()
     least_squares_problem: LeastSquaresProblem = LeastSquaresProblem(
@@ -169,10 +187,10 @@ if __name__ == "__main__":
         data_errors=jax_likelihood.data_errors,
         fixed_parameter_names=fixed_parameter_names,
         fixed_parameter_values_by_name=fixed_parameter_values_by_name,
-        include_normal_priors=not arguments.without_normal_priors,
-        derived_quantity_function=calculate_derived_quantities,
+        include_normal_priors=include_normal_priors,
+        derived_quantity_function=generate_derived_quantity_function(jax_likelihood),
         derived_quantity_names=DERIVED_QUANTITY_NAMES,
-        jacobian_batch_size=arguments.jacobian_batch_size,
+        jacobian_batch_size=jacobian_batch_size,
     )
     print(f"  Init (JIT warmup): {time.time() - start_time:.2f}s")
 
@@ -180,14 +198,14 @@ if __name__ == "__main__":
         case_directory / f"{save_name}_chi_squared_minimum_best_parameters.json"
     )
 
-    if arguments.skip_optimization:
+    if skip_optimization:
         summary: dict = least_squares_problem.build_fit_summary(starting_parameters)
         summary["message"] = "Evaluated at the starting parameters, not optimized."
     else:
         start_time: float = time.time()
         optimization_result = least_squares_problem.minimize_chi_squared(
             start_physical_parameters=starting_parameters,
-            max_nfev=arguments.maximum_function_evaluations,
+            max_nfev=maximum_function_evaluations,
             verbose=2,
             best_parameters_filepath=best_parameters_filepath,
         )
@@ -207,6 +225,11 @@ if __name__ == "__main__":
         )
     summary["case_directory"] = str(case_directory)
 
+    return summary, save_name
+
+
+# TODO: docstring (no description yet).
+def print_chi_squared_minimum_summary(summary: dict) -> None:
     covariance_variants: dict[str, dict] = summary["covariance_variants"]
     print(
         f"chi-squared {summary['data_chi_squared']:.2f} "
@@ -222,7 +245,7 @@ if __name__ == "__main__":
             for variant_name, covariance_variant in covariance_variants.items()
         )
     )
-    for parameter_name in least_squares_problem.fitted_parameter_names:
+    for parameter_name in summary["fitted_parameter_names"]:
         best_fit_value: float = summary["best_parameters"][parameter_name]
         standard_errors: list[float] = [
             covariance_variant["standard_errors"][parameter_name]
@@ -245,6 +268,41 @@ if __name__ == "__main__":
             f"  {derived_quantity_name:45s} {derived_quantity:12.5g} "
             + " ".join(f"{standard_error:10.3g}" for standard_error in standard_errors)
         )
+
+
+if __name__ == "__main__":
+    argument_parser: argparse.ArgumentParser = argparse.ArgumentParser()
+    argument_parser.add_argument("case_directory", type=Path)
+    argument_parser.add_argument("--starting-parameters-filepath", type=Path)
+    argument_parser.add_argument("--output-filepath", type=Path)
+    argument_parser.add_argument(
+        "--maximum-function-evaluations", type=int, default=200
+    )
+    argument_parser.add_argument("--without-normal-priors", action="store_true")
+    argument_parser.add_argument("--jacobian-batch-size", type=int, default=1)
+    argument_parser.add_argument("--skip-optimization", action="store_true")
+    argument_parser.add_argument(
+        "--fixed-parameter-names", nargs="+", default=[], metavar="NAME"
+    )
+    argument_parser.add_argument(
+        "--minimum-available-memory-in-GB", type=float, default=35.0
+    )
+    arguments: argparse.Namespace = argument_parser.parse_args()
+
+    check_available_memory(arguments.minimum_available_memory_in_GB)
+
+    case_directory: Path = arguments.case_directory.resolve()
+    summary, save_name = minimize_chi_squared_for_case(
+        case_directory,
+        starting_parameters_filepath=arguments.starting_parameters_filepath,
+        maximum_function_evaluations=arguments.maximum_function_evaluations,
+        include_normal_priors=not arguments.without_normal_priors,
+        jacobian_batch_size=arguments.jacobian_batch_size,
+        skip_optimization=arguments.skip_optimization,
+        requested_fixed_parameter_names=arguments.fixed_parameter_names,
+    )
+
+    print_chi_squared_minimum_summary(summary)
 
     output_filepath: Path = (
         arguments.output_filepath

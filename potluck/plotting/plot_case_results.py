@@ -10,6 +10,7 @@ from jaxtyping import Float
 from matplotlib.colors import to_hex
 
 from potluck.common.basic_types import DataArrayWithDimensions, DatasetWithDimensions
+from potluck.common.package_paths import PLOTTING_STYLE_FILEPATH
 from potluck.forward_model.model_builders.build_model_with_uniform_chemistry_jax import (
     TEMPERATURE_BUMP_PARAMETER_NAMES,
 )
@@ -45,8 +46,6 @@ from potluck.plotting.temperature_profiles import (
     calculate_temperature_profile_percentiles,
     plot_temperature_profile_ranges,
 )
-
-PLOTTING_STYLE_FILEPATH: Final[Path] = Path(__file__).parent / "arthur.mplstyle"
 
 SPECTRAL_GROUP_COLORMAP_RANGE: Final[tuple[float, float]] = (0.95, 0.45)
 

@@ -8,22 +8,12 @@ __pycache__
 *.hdf5
 *.nc
 *.npy
-!user/2M2236b_G395H_logg-normal/reference_model_for_wavelengths.nc
 
 experimental/
 
 reference_data/*
 
 scratch_work/
-
-user/old_files_for_comparison/
-user/old_style
-user/even_older_style
-user/Ross458*
-user/Planet0*
-user/T3B_isothermal*
-user/HD106906*
-user/2M1207b*
 
 *run_2M2236*.run
 *run_Ross458c*.run
@@ -86,9 +76,6 @@ WHY_POTLUCK.md
 .claude/
 *.code-workspace
 
-# Case-specific setups, kept out of the public repository for now. Delete a line
-# here to publish that case.
-user/RISOTTO*
-docs/examples/HD106906b_*
-
-user/machines.toml
+# Work on particular targets (case directories, specifications, the machines file)
+# lives in project folders outside the repository since 2026-12-24.
+user/
